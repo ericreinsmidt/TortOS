@@ -188,7 +188,7 @@ typedef enum { MUSE_BACK, MUSE_CLOSE, MUSE_REBUILT } muse_exit;
 static muse_exit muse_tracks(app *a, int album, bool now);
 /* Muse's shelf borrows the games shelf's cards and its letter jump, both of
  * which live down with the shelf code. */
-static void muse_shelf_screen(app *a, bool now, int kind);
+static void muse_shelf_screen(app *a, bool now, bool kind);
 static int  muse_artist_of(int al);
 static int  shelf_letter_jump(sysview *v, int dir);
 /* Whether a shelf is Muse's; sorting needs to know, well before Muse's code.
@@ -469,13 +469,16 @@ static cover_state *g_cov;
 
 /* ---- Muse: books ------------------------------------------------------------ */
 
-/* Which kind SELECT opens when nothing is playing: the one opened last, music
- * or books, kept across restarts under muse.show. Until 2026-11-12 this was
- * what Muse's one shelf showed, turned over by a Show row in its menu; now
- * each kind has a card of its own, Lore's books before Muse's music (Eric:
- * a card beside Muse reads better than a menu row nobody finds), and this
- * only says where SELECT goes. */
-static bool g_muse_books;
+/* SELECT IS MUSE'S BUTTON AND START IS LORE'S (Eric, 2026-11-12). Each opens
+ * its own kind - its Now Playing when that kind is playing or paused, its
+ * shelf otherwise - from everywhere SELECT always opened Muse. Inside, the
+ * kind's own button closes it and the other one switches to the other kind.
+ * START was free on every one of those screens; the keyboard keeps its own.
+ *
+ * g_muse_kind is the kind open now (true for books); g_muse_switch is the kind
+ * to open next when the other button asked for it, or -1. */
+static bool g_muse_kind;
+static int g_muse_switch = -1;
 
 /* Whether each album is a book listened to the end: one per album in g_muse,
  * rebuilt with it, like g_cov. A finished book is marked and not forgotten,
@@ -493,12 +496,15 @@ static int muse_card(const app *a, bool books)
 	return -1;
 }
 
-/* The kind just opened, remembered for SELECT; written only when it changes. */
-static void muse_remember(bool books)
+/* SELECT or START inside Muse or Lore: true when either was pressed, and the
+ * other kind's button also asks for that kind next. */
+static bool muse_kind_button(const app *a)
 {
-	if (g_muse_books == books) return;
-	g_muse_books = books;
-	db_set_str(db_dev(), "muse.show", books ? "books" : "music");
+	bool sel = a->in.pressed[IN_SELECT], start = a->in.pressed[IN_START];
+
+	if (!sel && !start) return false;
+	if (g_muse_kind ? sel : start) g_muse_switch = !g_muse_kind;
+	return true;
 }
 
 /* Where book `al`'s place is kept: the settings, under its folder. */
@@ -5059,6 +5065,7 @@ typedef struct {
 /* SELECT: Muse, over whatever is on screen. Declared here, after menu_style,
  * because it borrows two of its hooks. */
 static bool muse_open(app *a, const menu_style *over, void *ctx);
+static bool lore_open(app *a, const menu_style *over, void *ctx);
 
 /* Read every frame through the caller's pointer, so a screen that keeps its
  * style inside its own context can change it between frames. The info screen
@@ -5115,6 +5122,10 @@ static menu_exit menu_run_body(app *a, const menu_style *st,
 		 * Muse covered it - a Bluetooth headset connecting, for one. */
 		if (a->in.pressed[IN_SELECT]) {
 			if (muse_open(a, st, ctx)) return MENU_LEFT_GONE;
+			continue;
+		}
+		if (a->in.pressed[IN_START]) {
+			if (lore_open(a, st, ctx)) return MENU_LEFT_GONE;
 			continue;
 		}
 
@@ -6781,6 +6792,7 @@ static void bt_screen(app *a)
 		if (a->in.pressed[IN_POWER] || idle_due(a)) { power_off(a); return; }
 		if (menu_leaving(a)) done = true;
 		if (a->in.pressed[IN_SELECT]) muse_open(a, NULL, NULL);
+		if (a->in.pressed[IN_START]) lore_open(a, NULL, NULL);
 
 		if (in_repeat(&a->in, IN_DOWN) && sel < u.n) sel++;
 		if (in_repeat(&a->in, IN_UP)   && sel > 0)   sel--;
@@ -7075,6 +7087,7 @@ static bool stats_screen(app *a)
 		if (a->in.pressed[IN_POWER] || idle_due(a)) { power_off(a); return false; }
 		if (menu_leaving(a)) done = true;
 		if (a->in.pressed[IN_SELECT]) muse_open(a, NULL, NULL);
+		if (a->in.pressed[IN_START]) lore_open(a, NULL, NULL);
 
 		/* A goes to the row under the cursor: the game on its own shelf, or in
 		 * by-system mode that system's. Not a launch.
@@ -7828,6 +7841,7 @@ static void about_screen(app *a)
 		if (a->in.pressed[IN_POWER] || idle_due(a)) { power_off(a); return; }
 		if (menu_leaving(a)) done = true;
 		if (a->in.pressed[IN_SELECT]) muse_open(a, NULL, NULL);
+		if (a->in.pressed[IN_START]) lore_open(a, NULL, NULL);
 
 		if (in_repeat(&a->in, IN_VOLUP))    plat_volume_nudge(+1);
 		if (in_repeat(&a->in, IN_VOLDN))    plat_volume_nudge(-1);
@@ -7880,6 +7894,7 @@ static void controls_screen(app *a)
 		/* SELECT opens Muse here as it does on every other menu screen -
 		 * which is one of the things this page exists to tell you. */
 		if (a->in.pressed[IN_SELECT]) muse_open(a, NULL, NULL);
+		if (a->in.pressed[IN_START]) lore_open(a, NULL, NULL);
 
 		if (in_repeat(&a->in, IN_RIGHT)) page = (ctl_page)((page + 1) % CTL_PAGES);
 		if (in_repeat(&a->in, IN_LEFT))
@@ -8867,6 +8882,7 @@ static bool cheevo_detail_screen(app *a, SDL_Texture *bg, bool over_shelf,
 		 * and Muse would need that menu's power rule, which this screen does
 		 * not have to give it. SELECT from the in-game menu itself works. */
 		if (over_shelf && a->in.pressed[IN_SELECT]) muse_open(a, NULL, NULL);
+		if (over_shelf && a->in.pressed[IN_START]) lore_open(a, NULL, NULL);
 		/* Same reasoning as the list below: this screen is not inside
 		 * plat_resident_wait, so nothing else is watching power for it. Over
 		 * the shelf there is no game to stop, and stopping one is not what
@@ -9591,7 +9607,7 @@ static muse_exit muse_now_screen(app *a)
 		if (a->in.quit_requested) { a->running = false; how = MUSE_CLOSE; break; }
 		if (a->in.pressed[IN_POWER] || idle_due(a)) { muse_power(a); how = MUSE_CLOSE; break; }
 		if (a->in.pressed[IN_BACK]) break;
-		if (a->in.pressed[IN_SELECT]) { how = MUSE_CLOSE; break; }
+		if (muse_kind_button(a)) { how = MUSE_CLOSE; break; }
 		if (a->in.pressed[IN_MENU]) {
 			how = muse_menu(a);
 			if (how != MUSE_BACK) break;
@@ -9823,7 +9839,7 @@ static muse_exit muse_tracks(app *a, int album, bool now)
 			open_now = true;
 		}
 		if (a->in.pressed[IN_BACK]) done = 1;
-		if (a->in.pressed[IN_SELECT]) { how = MUSE_CLOSE; break; }
+		if (muse_kind_button(a)) { how = MUSE_CLOSE; break; }
 		if (a->in.pressed[IN_POWER] || idle_due(a)) { muse_power(a); how = MUSE_CLOSE; break; }
 		/* After a rescan `al` is gone with the old library: not one more
 		 * frame from it. */
@@ -9863,15 +9879,23 @@ static muse_exit muse_tracks(app *a, int album, bool now)
  *
  * `over` is the menu it opened over, or NULL for the shelf and the screens
  * that draw it. True when that menu's power rule ended it too. */
-static bool muse_open_kind(app *a, const menu_style *over, void *ctx, int kind)
+static bool muse_open_kind(app *a, const menu_style *over, void *ctx, bool kind)
 {
-	const mu_now *mn = musec_now();
-
 	if (g_muse.ntracks == 0) return false;
 	g_muse_over = over;
 	g_muse_over_ctx = ctx;
 	g_muse_gone = false;
-	muse_shelf_screen(a, mn->state == MU_PLAYING || mn->state == MU_PAUSED, kind);
+	g_muse_switch = kind;
+	/* Round again for each switch: the other kind's button closed this one
+	 * and named the next. */
+	while (g_muse_switch >= 0 && !g_muse_gone && !want_quit && a->running) {
+		const mu_now *mn = musec_now();
+		bool k = g_muse_switch;
+
+		g_muse_switch = -1;
+		muse_shelf_screen(a, mn->state == MU_PLAYING || mn->state == MU_PAUSED, k);
+	}
+	g_muse_switch = -1;
 	g_muse_over = NULL;
 	g_muse_over_ctx = NULL;
 	/* Nothing Muse did closes the menu it may have been opened over. */
@@ -9881,7 +9905,12 @@ static bool muse_open_kind(app *a, const menu_style *over, void *ctx, int kind)
 
 static bool muse_open(app *a, const menu_style *over, void *ctx)
 {
-	return muse_open_kind(a, over, ctx, -1);
+	return muse_open_kind(a, over, ctx, false);
+}
+
+static bool lore_open(app *a, const menu_style *over, void *ctx)
+{
+	return muse_open_kind(a, over, ctx, true);
 }
 
 /* A on Lore's card or Muse's: that card's shelf, or its Now Playing when
@@ -9968,7 +9997,7 @@ static int muse_card_of(const sysview *v, int album)
  *
  * The screen and the cursor are put back on the way out, so whatever opened
  * Muse is still there when it closes. */
-static void muse_shelf_screen(app *a, bool now, int kind)
+static void muse_shelf_screen(app *a, bool now, bool kind)
 {
 	int prev_screen = a->screen, prev_sys = a->sys_cursor;
 	bool vert = CARD_DIRS[g_dir].vertical;
@@ -9978,15 +10007,12 @@ static void muse_shelf_screen(app *a, bool now, int kind)
 	int muse, playing;
 	bool done = false, books, here;
 
-	/* Which card: the one asked for, or for SELECT (kind -1) the kind that
-	 * is playing, else the one opened last, else the other. */
+	/* The card of the kind asked for: books for Lore, music for Muse. */
 	playing = muse_playing_album(NULL);
-	if (kind >= 0) books = kind;
-	else books = playing >= 0 ? g_muse.albums[playing].book : g_muse_books;
+	books = kind;
 	muse = muse_card(a, books);
-	if (muse < 0 && kind < 0) muse = muse_card(a, books = !books);
 	if (muse < 0 || a->view[muse].list.count <= 0) return;
-	muse_remember(books);
+	g_muse_kind = books;
 
 	a->sys_cursor = muse;
 	enter_system(a);                      /* the screen, the coverflow, the window */
@@ -10019,9 +10045,10 @@ static void muse_shelf_screen(app *a, bool now, int kind)
 		plat_input_poll(&a->in);
 		if (a->in.quit_requested) { a->running = false; break; }
 		if (a->in.pressed[IN_POWER] || idle_due(a)) { muse_power(a); break; }
-		/* B and SELECT both leave, which is the rule everywhere in Muse: one
-		 * button in, the same button out, and B for the level below. */
-		if (a->in.pressed[IN_BACK] || a->in.pressed[IN_SELECT]) break;
+		/* B and the kind's own button both leave, which is the rule
+		 * everywhere in Muse: one button in, the same button out, and B for
+		 * the level below. The other kind's button switches to it. */
+		if (a->in.pressed[IN_BACK] || muse_kind_button(a)) break;
 
 		if (n > 0) {
 			if (in_repeat(&a->in, back)) { v->cursor = (v->cursor - 1 + n) % n; dir = -1; }
@@ -10403,6 +10430,7 @@ static void synopsis_screen(app *a, const char *title, const char *text,
 		if (a->in.quit_requested) break;
 		if (menu_leaving(a) || a->in.pressed[IN_ACCEPT] || a->in.pressed[IN_X]) done = 1;
 		if (a->in.pressed[IN_SELECT]) muse_open(a, NULL, NULL);
+		if (a->in.pressed[IN_START]) lore_open(a, NULL, NULL);
 		/* Nothing else watches power for this screen, the same as every other
 		 * loop the launcher runs outside plat_resident_wait. */
 		if (a->in.pressed[IN_POWER] || idle_due(a)) { power_off(a); break; }
@@ -10473,6 +10501,7 @@ static void cheevos_screen(app *a, SDL_Texture *bg, bool over_shelf)
 		if (in_repeat(&a->in, IN_R1))   sel = sel < n - 9 ? sel + 8 : n - 1;
 		if (menu_leaving(a)) done = 1;
 		if (over_shelf && a->in.pressed[IN_SELECT]) muse_open(a, NULL, NULL);
+		if (over_shelf && a->in.pressed[IN_START]) lore_open(a, NULL, NULL);
 		/* A used to close this screen. It opens the achievement instead,
 		 * which is the only thing on it there was ever anything more to say
 		 * about; BACK and MENU still close, so nothing lost a way out. */
@@ -12243,12 +12272,6 @@ static void build_muse_shelf(app *a)
 		db_get_str(db_dev(), key, val, sizeof val, "");
 		g_book_done[i] = !strcmp(val, "finished");
 	}
-	{
-		char show[16];
-
-		db_get_str(db_dev(), "muse.show", show, sizeof show, "music");
-		g_muse_books = !strcmp(show, "books");
-	}
 	muse_add_card(a, true);
 	muse_add_card(a, false);
 	fprintf(stderr, "scan: %-16s %d artists, %d albums, %d books, %d tracks\n", "Muse",
@@ -13654,6 +13677,7 @@ int main(int argc, char *argv[])
 		 * game - see muse_open. Before the shelf's own keys, which do not use
 		 * it, so every layout gets it from this one line. */
 		if (a.in.pressed[IN_SELECT]) { muse_open(&a, NULL, NULL); continue; }
+		if (a.in.pressed[IN_START])  { lore_open(&a, NULL, NULL); continue; }
 
 		/* MENU on the shelf is TortOS's own menu, the counterpart to the one
 		 * MENU opens in a game. It draws over the shelf and returns here.

@@ -84,9 +84,10 @@ static int game(menu_row *out)
 	/* Fast forward rides on MENU's row, because a seventh row does not fit
 	 * (PAGE_MAX in tools/controls-check.c). MENU+R1 steps 2x, 3x, 4x and back
 	 * to normal, and MENU opens the menu on release so it can be held for it.
-	 * Eric's wording, 2026-10-01, SELECT's with it. */
+	 * Eric's wording, 2026-10-01, SELECT's with it; START joined it for Lore
+	 * 2026-11-12. */
 	out[n++] = (menu_row){ "MENU",   "Menu, +R1 for FF",   false };
-	out[n++] = (menu_row){ "SELECT", "Muse in menu",       false };
+	out[n++] = (menu_row){ "SELECT/START", "Muse/Lore in menu", false };
 	/* X and Y are Diatom's turbo on the nine two-button systems; L2 and R2
 	 * are mGBA's own Turbo L and R, which work on GBA and do nothing on GB and
 	 * GBC, which have no shoulders (found 2026-09-30, choosing a fast-forward
@@ -134,7 +135,9 @@ static int anywhere(menu_row *out)
 {
 	int n = 0;
 
-	out[n++] = (menu_row){ "SELECT",        "Muse",       false };
+	/* One row for the two, as the page is full (PAGE_MAX): START has been
+	 * Lore's own button since 2026-11-12, as SELECT is Muse's (Eric). */
+	out[n++] = (menu_row){ "SELECT/START",  "Muse/Lore",  false };
 	/* MENU is here rather than on a shelf page because it is the same promise
 	 * wherever you are: the settings for whatever is in front of you. In a
 	 * game it is a different menu, and that page says so. */
