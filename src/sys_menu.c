@@ -53,12 +53,11 @@ int sys_menu_system_rows(const sys_ui *u, sm_row *out)
 	return n;
 }
 
-int sys_menu_muse_rows(bool books, bool both, bool no_wifi, sm_muse_row *out)
+int sys_menu_muse_rows(bool books, bool no_wifi, sm_muse_row *out)
 {
 	int n = 0;
 
 	out[n++] = SMM_COUNT;
-	if (both) out[n++] = SMM_SHOW;
 	out[n++] = SMM_SORT;
 	out[n++] = SMM_LOCK;
 	if (!books && !no_wifi) out[n++] = SMM_ART;
@@ -85,18 +84,13 @@ int sys_menu_build(const sys_ui *u, menu_row *out, menu_bufs *b,
 		}
 		if (u->muse) {
 			sm_muse_row ids[SM_MUSE_ROWS];
-			int k, n = sys_menu_muse_rows(u->muse_books, u->muse_both,
-			                              u->no_wifi, ids);
+			int k, n = sys_menu_muse_rows(u->muse_books, u->no_wifi, ids);
 
 			for (k = 0; k < n; k++)
 				switch (ids[k]) {
 				case SMM_COUNT:
 					out[k] = (menu_row){ u->muse_books ? "Books" : "Albums",
 					                     b->a, false };
-					break;
-				case SMM_SHOW:
-					out[k] = (menu_row){ "Show",
-					                     u->muse_books ? "Audiobooks" : "Music", true };
 					break;
 				case SMM_SORT:
 					out[k] = (menu_row){ "Sort By", u->sort ? u->sort

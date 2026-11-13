@@ -526,34 +526,35 @@ static void system_menu(void)
 			ck(strcmp(mrows[k].label, "Display Mode") != 0, "no Display Mode");
 		}
 
-		/* Music and books on one card: Show, between the count and the
-		 * order, and on books no Album Art and the orders a book goes by. */
+		/* Lore's card, the books (2026-11-12): the same rows but Album Art,
+		 * the count in books and the orders a book goes by. No Show row on
+		 * either card, now that each is one kind. */
 		m.sort = NULL;
 		m.wifi = WIFI_CONNECTED;
-		m.muse_both = true;
-		mn = sys_menu_build(&m, mrows, &mb, &mhead);
-		ck(mn == SM_MUSE_ROWS, "six rows with both kinds");
-		ck(!strcmp(mrows[1].label, "Show") && mrows[1].live &&
-		   !strcmp(val(&mrows[1]), "Music"), "Show, on music");
-		ck(!strcmp(mrows[2].label, "Sort By") && !strcmp(mrows[3].label, "Lock Screen") &&
-		   !strcmp(mrows[4].label, "Album Art"), "Sort By, Lock Screen, then Album Art");
+		m.sys_name = "Lore";
 		m.muse_books = true;
 		m.game_count = 2;
 		mn = sys_menu_build(&m, mrows, &mb, &mhead);
-		ck(mn == 5, "five rows on books");
+		ck(mn == 4, "four rows on Lore's card");
 		ck(!strcmp(mrows[0].label, "Books") && !strcmp(val(&mrows[0]), "2"),
 		   "how many books");
-		ck(!strcmp(val(&mrows[1]), "Audiobooks"), "Show, on books");
-		ck(!strcmp(val(&mrows[2]), "Author"), "by author when nothing says otherwise");
-		for (k = 0; k < mn; k++)
+		ck(!strcmp(mrows[1].label, "Sort By") && !strcmp(val(&mrows[1]), "Author"),
+		   "by author when nothing says otherwise");
+		ck(!strcmp(mrows[2].label, "Lock Screen") &&
+		   !strcmp(mrows[3].label, "Rescan Folder"), "then Lock Screen and Rescan Folder");
+		for (k = 0; k < mn; k++) {
 			ck(strcmp(mrows[k].label, "Album Art") != 0,
 			   "no Album Art on books: MusicBrainz knows records");
+			ck(strcmp(mrows[k].label, "Show") != 0, "no Show row");
+		}
 		{
 			sm_muse_row ids[SM_MUSE_ROWS];
 
-			ck(sys_menu_muse_rows(true, false, false, ids) == 4 && ids[1] == SMM_SORT &&
+			ck(sys_menu_muse_rows(true, false, ids) == 4 && ids[1] == SMM_SORT &&
 			   ids[2] == SMM_LOCK,
-			   "books alone: the count, Sort By, Lock Screen and Rescan Folder");
+			   "books: the count, Sort By, Lock Screen and Rescan Folder");
+			ck(sys_menu_muse_rows(false, false, ids) == SM_MUSE_ROWS,
+			   "music: every row, Album Art included");
 		}
 	}
 }
@@ -734,7 +735,7 @@ static void radio_less(void)
 	ck(sm[n - 1] == SM_RESCAN && !strcmp(rows[n - 1].label, "Rescan Folder"),
 	   "Rescan Folder moves up into its place");
 
-	k = sys_menu_muse_rows(false, false, true, mu);
+	k = sys_menu_muse_rows(false, true, mu);
 	for (i = 0, ok = true; i < k; i++) if (mu[i] == SMM_ART) ok = false;
 	ck(ok, "Muse loses Album Art too");
 }
