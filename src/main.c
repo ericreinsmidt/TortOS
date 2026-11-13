@@ -941,7 +941,7 @@ static bool has_box_art(const char *folder, const char *name)
 
 /* Muse's half of the card machinery, defined with the rest of Muse. */
 static void muse_card_want(app *a, int s, int i);
-static void cover_shape(SDL_Surface **s);
+static void cover_shape(SDL_Surface **s, bool whole);
 
 static SDL_Texture *game_get_tex(void *ctx, int i, int *w, int *h, float *cb)
 {
@@ -1064,7 +1064,7 @@ static void texload_drain(app *a)
 		}
 		/* A cover is squared and given a card's corners, the way Now
 		 * Playing draws it, so one album looks the same in both places. */
-		if (surf && is_muse(&a->sys.systems[s])) cover_shape(&surf);
+		if (surf && is_muse(&a->sys.systems[s])) cover_shape(&surf, v->books);
 		if (surf) {
 			v->cb[i] = content_bottom(surf);
 			v->tex[i] = SDL_CreateTextureFromSurface(a->r, surf);
@@ -9065,30 +9065,42 @@ static bool cover_answers(void)
 
 /* A cover's shape, wherever it is drawn: square, and square-cornered - Eric's
  * call, 2026-09-18; a sleeve is a square. An ARGB8888 surface, replaced when
- * it had to be cropped.
+ * it had to be reshaped.
  *
- * Square by taking the middle of it. Covers are square nearly always, and the
- * ones that are not are a scan with a few pixels of scanner either side - the
- * first card has one, 245 by 225 - which cropping loses and stretching would
- * put into the picture. */
-static void cover_shape(SDL_Surface **ps)
+ * Music is squared by taking the middle of it. Covers are square nearly
+ * always, and the ones that are not are a scan with a few pixels of scanner
+ * either side - the first card has one, 245 by 225 - which cropping loses and
+ * stretching would put into the picture.
+ *
+ * A book is `whole`: centered on a transparent square as big as its long
+ * edge, so a tall cover shows top to bottom with clear sides and the card is
+ * still the size of every other (Eric, 2026-11-12). A book is about two
+ * thirds as wide as it is tall, so cropping cut a sixth off its top and its
+ * bottom, which is where a title and an author usually are. */
+static void cover_shape(SDL_Surface **ps, bool whole)
 {
 	SDL_Surface *s = *ps, *sq;
-	int side = s->w < s->h ? s->w : s->h;
+	int side = whole ? (s->w > s->h ? s->w : s->h)
+	                 : (s->w < s->h ? s->w : s->h);
 
 	if (s->w != s->h &&
 	    (sq = SDL_CreateRGBSurfaceWithFormat(0, side, side, 32,
 	                                         SDL_PIXELFORMAT_ARGB8888))) {
 		SDL_SetSurfaceBlendMode(s, SDL_BLENDMODE_NONE);
-		SDL_BlitSurface(s, &(SDL_Rect){ (s->w - side) / 2, (s->h - side) / 2,
-		                                side, side }, sq, NULL);
+		if (whole)                           /* new surfaces start clear */
+			SDL_BlitSurface(s, NULL, sq, &(SDL_Rect){ (side - s->w) / 2,
+			                                          (side - s->h) / 2,
+			                                          s->w, s->h });
+		else
+			SDL_BlitSurface(s, &(SDL_Rect){ (s->w - side) / 2, (s->h - side) / 2,
+			                                side, side }, sq, NULL);
 		SDL_FreeSurface(s);
 		*ps = sq;
 	}
 }
 
 /* A cover as Now Playing draws it. NULL when the file will not decode. */
-static SDL_Texture *load_cover(SDL_Renderer *r, const char *path)
+static SDL_Texture *load_cover(SDL_Renderer *r, const char *path, bool whole)
 {
 	SDL_Surface *raw = IMG_Load(path), *s;
 	SDL_Texture *t;
@@ -9097,7 +9109,7 @@ static SDL_Texture *load_cover(SDL_Renderer *r, const char *path)
 	s = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_ARGB8888, 0);
 	SDL_FreeSurface(raw);
 	if (!s) return NULL;
-	cover_shape(&s);
+	cover_shape(&s, whole);
 	t = SDL_CreateTextureFromSurface(r, s);
 	SDL_FreeSurface(s);
 	if (t) SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
@@ -9124,14 +9136,16 @@ static void np_cover(app *a, int al)
 	if (cover_file(al, path, sizeof path)) {
 		unsigned t0 = plat_now_ms();
 
-		g_np.tex = load_cover(a->r, path);
+		g_np.tex = load_cover(a->r, path, g_muse.albums[al].book);
 		fprintf(stderr, "muse: cover for %s in %u ms\n", g_muse.albums[al].name,
 		        plat_now_ms() - t0);
 		/* There, and not a picture: the card, as for an album with none. */
 		if (!g_np.tex) g_cov[al].st = COV_NONE;
 	}
 	if (!g_np.tex && g_cov[al].st == COV_NONE) {
-		g_np.tex = ui_make_cover(a->r, g_muse.albums[al].name, MUSE_ACCENT, &w, &h);
+		g_np.tex = ui_make_cover(a->r, g_muse.albums[al].name,
+		                         g_muse.albums[al].book ? LORE_ACCENT : MUSE_ACCENT,
+		                         &w, &h);
 	}
 	g_np.done = g_np.tex != NULL;
 }
@@ -9152,7 +9166,7 @@ static void muse_card_want(app *a, int s, int i)
 	if (cover_file(al, path, sizeof path)) {
 		if (texload_want(s, i, path, NULL)) return;
 		/* No worker - a shot - so here, as game_get_tex does without one. */
-		v->tex[i] = load_cover(a->r, path);
+		v->tex[i] = load_cover(a->r, path, v->books);
 		if (v->tex[i]) {
 			SDL_QueryTexture(v->tex[i], NULL, NULL, &v->tw[i], &v->th[i]);
 			v->cb[i] = 1.0f;
