@@ -123,7 +123,7 @@ installer's **Update** puts the system back with everything else kept.
 | **A** | open a system, or start a game. In `Cubic`, start it |
 | **B** | back to the systems row. In `Cubic`, this system's menu |
 | **X** | game info for the card under the cursor |
-| **Y** | favorite it - Favorites is a shelf of its own. Nothing on Muse's shelf |
+| **Y** | favorite it - Favorites is a shelf of its own. Nothing on Muse's or Lore's shelf |
 | **Volume rocker** | volume, everywhere, including in game |
 | **F1/F2** | brightness, everywhere, including in game |
 | **MENU** (on the systems row) | the TortOS menu - settings that are about the firmware |
@@ -132,7 +132,8 @@ installer's **Update** puts the system back with everything else kept.
 | **MENU** (in game) | the in-game menu: Continue, Save, Load, Display, Cheevos, Reset, Quit. It opens when you let go, so MENU can be held for fast forward |
 | **MENU+R1** (in game) | fast forward: 2x, 3x, 4x, then back to normal |
 | **MENU** (inside any menu) | closes the whole menu, however deep in it you are. B goes back one screen |
-| **SELECT** | Muse, the music and audiobook player, from anywhere but a running game - the in-game menu included. Again to close it |
+| **SELECT** | Muse, the music player, from anywhere but a running game - the in-game menu included. Again to close it |
+| **START** | Lore, the audiobook player, the same way. Inside either, the other button switches to the other |
 | **POWER** | powers off. In a game, the game is saved first |
 
 **On the Pixel 2:**
@@ -141,7 +142,7 @@ installer's **Update** puts the system back with everything else kept.
 |---|---|
 | **FUNCTION** | MENU: opens the menu when pressed, and works as a modifier when held |
 | **FUNCTION+volume up/down** | brighter / dimmer, everywhere, including in game: the Pixel 2 has no brightness keys of its own |
-| **FUNCTION+both volume keys**, held a second | Muse's lock, while music plays |
+| **FUNCTION+both volume keys**, held a second | the lock in Muse and Lore, while something plays |
 | **L2+R2** (outside a game) | flash the battery level on the side lights, below |
 
 **The Pixel 2's four side lights show the battery:**
@@ -404,30 +405,28 @@ to the speaker within a second or two and the game keeps running. It never ends
 a game to report an audio problem. That fallback is the emulator's own - it
 does not wait for the launcher to notice the headset is gone.
 
-## Muse
+## Muse and Lore
 
-Muse plays the music and the audiobooks on the card. Its card at the end of
-the shelf opens Muse,
-the same as SELECT does: Now Playing when something is playing or paused, and
-otherwise a shelf of album covers, the way a console's opens onto its games -
-in all three layouts, with the other axis jumping from one initial to the
-next. A on an
-album opens its tracks. MENU, anywhere in Muse, has the album count, Show,
-Sort By, Album Art (below), and Rescan Folder for music copied on while the
-device was running.
-
-**Show** switches the shelf between music and audiobooks, and is there only
-when the card has both. Muse opens on whichever you left it on, except that
-SELECT with a book playing lands on the books, on that book.
+Muse plays the music on the card and Lore the audiobooks, each with a card of
+its own at the end of the shelf, Lore's before Muse's. A card is there when the
+card has music, or books. Muse's card opens Muse the same as SELECT does, and
+Lore's opens Lore the same as START does: Now Playing when something of its
+kind is playing or paused, and otherwise a shelf of covers, the way a
+console's opens onto its games - in all three layouts, with the other axis
+jumping from one initial to the next. A on an album opens its tracks. MENU,
+anywhere in either, has the count, Sort By, Lock Screen, Album Art (in Muse,
+below), and Rescan Folder for music or books copied on while the device was
+running.
 
 **Sort By** puts the shelf in order by artist, the way the folders are, or by
 album title, two of the same title going in their artists' order. The jump
 goes by the initial of whichever it is: an artist's, or an album's.
 
-**SELECT** opens Muse from anywhere that is not a running game: the
-shelf, every menu, and the in-game menu, where the game waits paused
-underneath. SELECT again closes it from any screen in Muse, and the music keeps
-playing. B goes back one screen: Now Playing to the album's tracks, the tracks
+**SELECT** opens Muse and **START** opens Lore from anywhere that is not a
+running game: the shelf, every menu, and the in-game menu, where the game
+waits paused underneath. The same button again closes it from any screen
+inside, and the music or the book keeps playing; the other button switches to
+the other. B goes back one screen: Now Playing to the album's tracks, the tracks
 to the shelf, and the shelf out of Muse. The exceptions are Over The Hare and a
 Box Art fetch, which only keep working while they are on screen.
 
@@ -454,9 +453,10 @@ seconds while it plays, whenever it pauses or moves to the next file, and when
 the device turns off. B from there is the book's files, and A on one starts it
 from its beginning. A book played to its end says Finished under its cover,
 and A on it starts it over. Books always play in order, so on their Now
-Playing Y changes the speed instead of the play mode, and on books Sort By is
-by author or by title and there is no Album Art. A book's cover is the one its files carry, or the picture in its
-folder: one named cover or folder, or the only one there.
+Playing Y changes the speed instead of the play mode, and Lore's Sort By is
+by author or by title. A book's cover is the one its files carry, or the
+picture in its folder: one named cover or folder, or the only one there. It
+shows whole, on the shelf and on Now Playing, however tall it is.
 
 **Tidy names** puts the names the shelf shows on the card itself. It is a
 button on Down To The Wire's and Over The Hare's page, in any folder inside
@@ -470,9 +470,9 @@ its cover and a book its place. It doesn't shorten a long name: one too long
 for the screen scrolls there instead.
 
 **Lock Screen**, for a device in a pocket: on the Brick, hold **F1+F2**
-together for a second anywhere in Muse while music is playing - the two front
-function keys, which some other firmwares call L3 and R3 - or pick Lock Screen
-in Muse's menu. The screen goes dark, which on the Brick with a book playing
+together for a second anywhere in Muse or Lore while something is playing -
+the two front function keys, which some other firmwares call L3 and R3 - or
+pick Lock Screen in its menu. The screen goes dark, which on the Brick with a book playing
 measured about 6 hours of listening becoming 10, and every button is ignored
 except the volume keys, power, and a Bluetooth headset's play, pause and
 skip. Hold F1+F2 again to
@@ -481,8 +481,9 @@ keys, held for a second, to lock and to unlock. Power still turns the device
 off, with a book's place saved, and if the music stays paused past Auto Off
 the device turns itself off the same way.
 
-With something playing or paused, SELECT goes straight to **Now Playing**: the
-cover, the track, where in it you are, and what comes next.
+With something playing or paused, SELECT - or START, for a book - goes
+straight to **Now Playing**: the cover, the track, where in it you are, and
+what comes next.
 
 | | |
 |---|---|
@@ -491,8 +492,8 @@ cover, the track, where in it you are, and what comes next.
 | **Left/Right** | back or ahead ten seconds; held, a minute a step after a second and five minutes after three |
 | **Y** | the play mode for music; the speed for a book, 1x to 2x and 0.75x, kept for each book |
 | **B** | the album's tracks |
-| **MENU** | Muse's menu |
-| **SELECT** | close Muse |
+| **MENU** | Muse's menu, or Lore's |
+| **SELECT/START** | its own button closes it - SELECT in Muse, START in Lore - and the other switches to the other |
 
 **Y changes the play mode on Now Playing**, and only there: in order, then
 repeat all, then repeat one, then shuffle, and round again. Its mark sits
@@ -505,7 +506,7 @@ with the song that ended the last. The mode is kept across restarts.
 **While music plays, a running game is silent.** Only the game's own sound:
 the music, the volume keys and the mute switch all carry on as before. Pause
 the music, or let the album end, and the game is heard again within a tenth of
-a second. SELECT in the in-game menu is how to switch between them mid-game.
+a second. SELECT or START in the in-game menu is how to switch between them mid-game.
 
 An album's tracks are a list over its shelf, with what is playing under a rule
 at the foot. A on a track plays the album from there and opens Now Playing; on
