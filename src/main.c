@@ -9319,8 +9319,9 @@ static unsigned np_draw(app *a, const mu_now *mn, const char *next)
 	/* Muse's green for everything that is not the cover or the words - the
 	 * light, the bar, the mode's mark - the same green its shelf card and its
 	 * menus wear. It was the cover's own most vivid color once, which made one
-	 * mark two colors a screen apart; Eric's call, 2026-09-19. */
-	unsigned rgb = MUSE_ACCENT, wait = (unsigned)-1, phase;
+	 * mark two colors a screen apart; Eric's call, 2026-09-19. A book wears
+	 * Lore's parchment the same way (2026-11-13). */
+	unsigned rgb = musec_is_book() ? LORE_ACCENT : MUSE_ACCENT, wait = (unsigned)-1, phase;
 	SDL_Color acc = { (Uint8)(rgb >> 16), (Uint8)(rgb >> 8), (Uint8)rgb, 255 };
 	const char *state = mn->state == MU_PLAYING ? NULL
 	                  : mn->state == MU_PAUSED  ? "Paused" : "Stopped";
@@ -9859,7 +9860,8 @@ static muse_exit muse_tracks(app *a, int album, bool now)
 		}
 
 		muse_backdrop(a);
-		menu_draw(a, heading, rows, n, sel, menu_std_width(a), MUSE_ACCENT);
+		menu_draw(a, heading, rows, n, sel, menu_std_width(a),
+		          al->book ? LORE_ACCENT : MUSE_ACCENT);   /* a book's files in Lore's */
 		plat_draw_osd(a->r);
 		plat_present();
 		SDL_Delay(8);
