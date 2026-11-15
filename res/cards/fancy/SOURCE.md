@@ -39,3 +39,9 @@ for Muse's card; where the photograph came from is not recorded here. The
 original is kept outside the repository in `cards_backup_photos/muse.png`, and
 `tools/genmusecard.py` cuts this card from it: trimmed to its alpha, longest
 side 96% of 384 and centred, in the 384 canvas because it is taller than wide.
+
+## LORE.png
+
+Original work, made for Lore's card: a closed book bound in red leather,
+with headphones pressed into the cover in gold inside an ornate double
+border, their ear cups laid out as a tortoise's shell.
