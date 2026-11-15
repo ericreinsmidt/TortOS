@@ -478,12 +478,20 @@ except the volume keys, power, and a Bluetooth headset's play, pause and
 skip. Hold F1+F2 again to
 unlock. On the Pixel 2, which has no F1 or F2, it is FUNCTION with both volume
 keys, held for a second, to lock and to unlock. Power still turns the device
-off, with a book's place saved, and if the music stays paused past Auto Off
+off, with the music's place or a book's saved, and if the music stays paused past Auto Off
 the device turns itself off the same way.
 
 With something playing or paused, SELECT - or START, for a book - goes
 straight to **Now Playing**: the cover, the track, where in it you are, and
 what comes next.
+
+Music and books pick up where they were left, even after the device is turned
+off: SELECT opens Now Playing on the last song and START on the last book, each
+paused where it stopped, and A plays it from there. Switching from a paused
+song to a book, or back, keeps both places, so the other button brings each
+back the same way; while something is playing, the other button opens the
+other's shelf and it plays on. An album played to its end, or a finished book,
+opens the shelf instead.
 
 | | |
 |---|---|

@@ -15,6 +15,7 @@
  * THE PROTOCOL, one line each way, tab-separated key=value after a verb:
  *
  *   in   PLAY    path=  [at=]  [speed=]   open and play, from `at` seconds
+ *                [paused=1]                 or open there paused, heard on RESUME
  *        PAUSE | RESUME | STOP
  *        SEEK    at=
  *        SPEED   x=                          0.5-2.0, pitch preserved
@@ -23,7 +24,7 @@
  *        STATUS
  *        COVER   path=  base=                write path's picture to base.jpg|png
  *        ARTIST  dir=                        who a folder of tracks is by
- *   out  READY   proto=3                     3 added CHANNELS
+ *   out  READY   proto=4                     3 added CHANNELS, 4 PLAY's paused
  *        CHANNELS mode=                      the mix in force, after each CHANNELS
  *        STATE   state=playing|paused|stopped  path=
  *        META    title= artist= album= len= chapters=
@@ -100,7 +101,9 @@ static struct {
  * So repeats of the SAME verb still merge, where the newest is the only one
  * that means anything - SEEK, SPEED, SINK - and everything else waits its turn. */
 #define QCAP 16
-typedef struct { cmd c; char path[PATH_MAX_]; char dev[128]; double at, speed; } qcmd;
+typedef struct {
+	cmd c; char path[PATH_MAX_]; char dev[128]; double at, speed; bool paused;
+} qcmd;
 static qcmd Q[QCAP];
 static int  q_head, q_len;               /* under S.mu */
 
@@ -259,7 +262,9 @@ static void handle(const qcmd *q)
 		pcm_drop();
 		if (reopen(q->at)) {
 			snapshot();
-			S.state = ST_PLAYING;
+			/* Paused, it is open and placed and says what it is, and nothing
+			 * is heard until RESUME: music's place after power-on (#92). */
+			S.state = q->paused ? ST_PAUSED : ST_PLAYING;
 			S.ev_meta = S.ev_state = 1;
 			wake();
 		}
@@ -566,6 +571,7 @@ static void command(int fd, const char *line)
 		arg(line, "path", q.path, sizeof q.path);
 		arg(line, "at", v, sizeof v);    q.at = atof(v);
 		arg(line, "speed", v, sizeof v); q.speed = atof(v);
+		arg(line, "paused", v, sizeof v); q.paused = !strcmp(v, "1");
 		if (q.path[0]) q.c = C_PLAY;
 	} else if (!strncmp(line, "PAUSE", 5))  q.c = C_PAUSE;
 	else if (!strncmp(line, "RESUME", 6))   q.c = C_RESUME;
@@ -753,7 +759,7 @@ int main(void)
 				if (cfd >= 0) close(cfd);
 				cfd = n;
 				have = 0;
-				send_line(cfd, "READY\tproto=3");
+				send_line(cfd, "READY\tproto=4");
 				announce(cfd, 1);
 			}
 		}

@@ -516,6 +516,13 @@ static void book_key(int al, char *out, size_t n)
 	snprintf(out, n, "book.%.*s", slash ? (int)(slash - p) : 0, p);
 }
 
+/* Lore's last book (#92), so START can open on it paused after power-on or
+ * after music: one of its tracks, relative to the card, which is all it takes
+ * to find the book. Its place and speed stay in the book's own keys. Written
+ * when a different book starts, not with every place, and dropped when the
+ * book is finished, so a finished book opens Lore on its shelf. */
+#define LORE_LAST "lore.last"
+
 /* A place is "<seconds>\t<file>", the file by its name rather than its number
  * so a file added to the folder later moves nothing, or "finished". */
 static void book_write(int al, const char *track, double at)
@@ -535,6 +542,7 @@ static void book_finish(int al)
 
 	book_key(al, key, sizeof key);
 	db_set_str(db_dev(), key, "finished");
+	db_del(db_dev(), LORE_LAST);
 	g_book_done[al] = true;
 	fprintf(stderr, "muse: finished %s\n", g_muse.albums[al].name);
 }
@@ -561,9 +569,39 @@ static int book_place(int al, double *at)
 	return 0;
 }
 
-/* KEEPING A BOOK'S PLACE, wherever Muse is polled: on its screens, over the
- * shelf and the menus, and through a game, which is where a book is likely to
- * be heard.
+/* MUSIC'S PLACE (#92): the last song and how far into it, so after power-on
+ * Muse can open on it paused. One for all of music, where a book has one of
+ * its own, since a music queue is one album and the track names it: "<seconds>
+ * \t<track>", the track relative to the card. Kept as a book's place is, and
+ * dropped when the album plays out, so a finished album opens on the shelf. */
+#define MUSIC_PLACE "muse.place"
+static struct { char track[LIB_PATH]; mu_state st; double at; } g_mk;
+
+static void music_keep(bool now, bool ran_out)
+{
+	const mu_now *mn = musec_now();
+	const char *track = musec_track(mn->index);
+	char val[LIB_PATH + 32];
+
+	if (ran_out) {
+		db_del(db_dev(), MUSIC_PLACE);
+		g_mk.track[0] = '\0';
+		return;
+	}
+	if (!track || (mn->state != MU_PLAYING && mn->state != MU_PAUSED)) return;
+	if (now || strcmp(track, g_mk.track) || mn->state != g_mk.st ||
+	    fabs(mn->at - g_mk.at) >= 30) {
+		snprintf(val, sizeof val, "%.1f\t%s", mn->at, track);
+		db_set_str(db_dev(), MUSIC_PLACE, val);
+		snprintf(g_mk.track, sizeof g_mk.track, "%s", track);
+		g_mk.st = mn->state;
+		g_mk.at = mn->at;
+	}
+}
+
+/* KEEPING A BOOK'S PLACE, and music's, wherever Muse is polled: on its
+ * screens, over the shelf and the menus, and through a game, which is where a
+ * book is likely to be heard.
  *
  * Written when the file changes, when it pauses or stops, and every thirty
  * seconds of listening in between, so a Brick that loses its battery goes back
@@ -571,14 +609,15 @@ static int book_place(int al, double *at)
  * and for a new queue about to replace this one. */
 static struct { int al, index; mu_state st; double at; } g_bk = { -1, -1, MU_OFF, 0 };
 
-static void book_keep(bool now)
+static void place_keep(bool now)
 {
 	const mu_now *mn = musec_now();
 	const char *track;
 	bool ran_out = musec_take_ran_out();
 	int al;
 
-	if (!musec_is_book() || !g_book_done) { g_bk.al = -1; return; }
+	if (!musec_is_book()) { g_bk.al = -1; music_keep(now, ran_out); return; }
+	if (!g_book_done) { g_bk.al = -1; return; }
 	track = musec_track(mn->index);
 	al = ml_album_of(&g_muse, track);
 	if (al < 0 || !g_muse.albums[al].book) { g_bk.al = -1; return; }
@@ -586,6 +625,7 @@ static void book_keep(bool now)
 	if (mn->state != MU_PLAYING && mn->state != MU_PAUSED) return;
 	if (now || al != g_bk.al || mn->index != g_bk.index || mn->state != g_bk.st ||
 	    fabs(mn->at - g_bk.at) >= 30) {
+		if (al != g_bk.al) db_set_str(db_dev(), LORE_LAST, track);
 		book_write(al, track, mn->at);
 		g_bk.al = al;
 		g_bk.index = mn->index;
@@ -599,7 +639,7 @@ static void book_keep(bool now)
 static void muse_poll(void)
 {
 	musec_poll();
-	book_keep(false);
+	place_keep(false);
 }
 
 /* A book's speed, kept beside its place: the last one chosen on it, 1x for a
@@ -647,12 +687,12 @@ static void book_cycle_speed(void)
 	db_set_str(db_dev(), key, val);
 }
 
-/* A new queue. Whatever book it replaces has its place written first, since
- * the queue is the only record of where that was. */
+/* A new queue. Whatever book or music it replaces has its place written
+ * first, since the queue is the only record of where that was. */
 static void muse_play(const char *const *paths, int n, int start, double at,
                       bool book, double speed, const char *artist, const char *album)
 {
-	book_keep(true);
+	place_keep(true);
 	g_bk.al = -1;
 	musec_play(paths, n, start, at, book, speed, artist, album);
 }
@@ -3792,7 +3832,7 @@ static void anim_poweroff(app *a)
 static void power_off(app *a)
 {
 	remember_place(a);
-	book_keep(true);
+	place_keep(true);
 	plat_request_poweroff();
 	anim_poweroff(a);
 	/* And dark the moment it ends. The rest of the shutdown is not instant -
@@ -9881,6 +9921,55 @@ static muse_exit muse_tracks(app *a, int album, bool now)
  *
  * `over` is the menu it opened over, or NULL for the shelf and the screens
  * that draw it. True when that menu's power rule ended it too. */
+/* Each player where it was left (#92): Muse's last song or Lore's last book,
+ * cued paused at its place, so it opens on its Now Playing as it was left,
+ * after power-on or after the other player. Anything playing is left alone,
+ * as is one of this kind already paused; one of the other kind paused has its
+ * place written before it is replaced. A track no longer on the card or no
+ * longer that kind, or a finished book, leaves the player on its shelf. */
+static void muse_restore(bool books)
+{
+	const mu_now *mn = musec_now();
+	const ml_album *b;
+	const char **paths;
+	char val[LIB_PATH + 32];
+	const char *track = val;
+	double at = 0, speed = 1.0;
+	int al, i, start = -1;
+
+	if (mn->state == MU_PLAYING) return;
+	if (mn->state == MU_PAUSED && musec_is_book() == books) return;
+	db_get_str(db_dev(), books ? LORE_LAST : MUSIC_PLACE, val, sizeof val, "");
+	if (!books) {
+		const char *tab = strchr(val, '\t');
+
+		if (!tab) return;
+		track = tab + 1;
+	}
+	if (!*track || (al = ml_album_of(&g_muse, track)) < 0) return;
+	b = &g_muse.albums[al];
+	if (b->book != books) return;
+	if (books) {
+		if (!g_book_done || g_book_done[al]) return;
+		start = book_place(al, &at);
+		speed = book_speed(al);
+	} else {
+		for (i = 0; i < b->n; i++)
+			if (!strcmp(g_muse.tracks[b->first + i].path, track)) start = i;
+		at = atof(val);
+	}
+	if (start < 0 || !(paths = calloc((size_t)b->n, sizeof *paths))) return;
+	for (i = 0; i < b->n; i++) paths[i] = g_muse.tracks[b->first + i].path;
+	if (mn->state == MU_PAUSED) {
+		place_keep(true);
+		g_bk.al = -1;
+	}
+	fprintf(stderr, "muse: back to %s, file %d at %.1f\n", b->name, start + 1, at);
+	musec_cue(paths, b->n, start, at, books, speed,
+	          g_muse.artists[muse_artist_of(al)].name, b->name);
+	free(paths);
+}
+
 static bool muse_open_kind(app *a, const menu_style *over, void *ctx, bool kind)
 {
 	if (g_muse.ntracks == 0) return false;
@@ -9889,12 +9978,15 @@ static bool muse_open_kind(app *a, const menu_style *over, void *ctx, bool kind)
 	g_muse_gone = false;
 	g_muse_switch = kind;
 	/* Round again for each switch: the other kind's button closed this one
-	 * and named the next. */
+	 * and named the next. Each round brings that kind's last song or book
+	 * back first, so SELECT, START, A on either card and the switch inside
+	 * either all open it the same way. */
 	while (g_muse_switch >= 0 && !g_muse_gone && !want_quit && a->running) {
 		const mu_now *mn = musec_now();
 		bool k = g_muse_switch;
 
 		g_muse_switch = -1;
+		muse_restore(k);
 		muse_shelf_screen(a, mn->state == MU_PLAYING || mn->state == MU_PAUSED, k);
 	}
 	g_muse_switch = -1;

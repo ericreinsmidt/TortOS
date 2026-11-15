@@ -49,6 +49,12 @@ void musec_poll(void);
 void musec_play(const char *const *paths, int n, int start, double at, bool book,
                 double speed, const char *artist, const char *album);
 
+/* The same queue, opened paused at `at` instead of played: the daemon says
+ * what the track is and where, and nothing is heard, nor any headset taken,
+ * until musec_toggle resumes it. Music's place after power-on (#92). */
+void musec_cue(const char *const *paths, int n, int start, double at, bool book,
+               double speed, const char *artist, const char *album);
+
 /* Whether the queue is a book. */
 bool musec_is_book(void);
 
