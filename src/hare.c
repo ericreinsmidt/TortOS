@@ -339,19 +339,32 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 	char path[XFER_PATH_MAX], artist[XFER_NAME_MAX + 1] = "";
 	struct stat st;
 	struct dirent *e;
+	const char *files[TIDY_MAX];
+	size_t shared;
 	DIR *d;
-	int n = 0, i, k;
+	int n = 0, all = 0, i, k;
 
 	if (!(d = opendir(abs))) return -1;
-	while ((e = readdir(d)) && n < max - 1) {
+	/* Every track first, since what they all start with is left off each
+	 * (#93) and the shelf has to agree: the same files the scan reads */
+	while ((e = readdir(d)) && all < max - 1 && all < TIDY_MAX) {
 		if (e->d_name[0] == '.' || !ml_is_audio(e->d_name)) continue;
-		if (!ml_tidy_file(e->d_name, it[n].to, sizeof it[n].to) || !xfer_name_ok(it[n].to))
+		snprintf(it[all].from, sizeof it[all].from, "%s", e->d_name);
+		files[all] = it[all].from;
+		all++;
+	}
+	closedir(d);
+	shared = ml_shared_prefix(files, all);
+	for (i = 0; i < all; i++) {
+		char to[XFER_NAME_MAX + 1];
+
+		if (!ml_tidy_file_in(it[i].from, shared, to, sizeof to) || !xfer_name_ok(to))
 			continue;
-		snprintf(it[n].from, sizeof it[n].from, "%s", e->d_name);
+		if (n != i) memcpy(it[n].from, it[i].from, sizeof it[n].from);
+		snprintf(it[n].to, sizeof it[n].to, "%s", to);
 		it[n].folder = false;
 		n++;
 	}
-	closedir(d);
 	qsort(it, (size_t)n, sizeof *it, tidy_by_from);
 	for (i = 0; i < n; i++) {
 		/* A name too long for the card's paths is skipped, like one taken */

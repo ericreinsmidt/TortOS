@@ -174,27 +174,102 @@ bool ml_tidy_folder(const char *name, const char *artist, char *out, size_t n)
 	return (size_t)snprintf(out, n, "%s", s) < n;
 }
 
+/* Where a name starts after its track number: "03 ", "03 - ", "03. ", "3-",
+ * and a disc and a track, "1-03 " - a number and its punctuation, but only
+ * when a name follows: a track CALLED "1979" keeps its name. So does one
+ * called "1-800-273-8255", where a dash between two numbers is part of it:
+ * that read as track 1 and showed "800-273-8255". `file` itself when there
+ * is no number. */
+static const char *after_number(const char *file, const char *dot)
+{
+	const char *p = file, *q;
+
+	while (isdigit((unsigned char)*p)) p++;
+	if (p == file || p - file > 3) return file;
+	if (*p == '-' && isdigit((unsigned char)p[1])) {
+		/* The disc's number, then the track's, then a space or the like */
+		for (q = p + 1; isdigit((unsigned char)*q); q++) ;
+		if (q - p - 1 > 3 || (*q != ' ' && *q != '.' && *q != '_')) return file;
+		p = q;
+	}
+	for (q = p; *q == ' ' || *q == '-' || *q == '.' || *q == '_'; q++) ;
+	return q > p && *q && q != dot ? q : file;
+}
+
 void ml_track_name(const char *file, char *out, int n)
 {
-	const char *p = file, *dot = strrchr(file, '.');
+	ml_track_name_in(file, 0, out, n);
+}
+
+void ml_track_name_in(const char *file, size_t shared, char *out, int n)
+{
+	const char *dot = strrchr(file, '.'), *p = after_number(file, dot);
 	int len;
 
-	/* "03 ", "03 - ", "03. ", "3-" - a number and its punctuation, but only
-	 * when a name follows: a track CALLED "1979" keeps its name. */
-	while (isdigit((unsigned char)*p)) p++;
-	if (p > file && p - file <= 3) {
-		const char *q = p;
-
-		while (*q == ' ' || *q == '-' || *q == '.' || *q == '_') q++;
-		if (q > p && *q && q != dot) p = q; else p = file;
-	} else {
-		p = file;
-	}
+	/* The shared part, and then a number it may have had in front of it:
+	 * "Weezer - 04 - Buddy Holly" is "04 - Buddy Holly" and then a title. */
+	if (shared && dot && p + shared < dot) p = after_number(p + shared, dot);
 	len = dot && dot > p ? (int)(dot - p) : (int)strlen(p);
 	if (len >= n) len = n - 1;
 	memcpy(out, p, (size_t)len);
 	out[len] = '\0';
 	ml_clean_words(out);
+}
+
+/* Anything to read in a name: a letter, or a byte of one outside ASCII */
+static bool has_word(const char *s, const char *end)
+{
+	for (; s < end; s++)
+		if (isalpha((unsigned char)*s) || (unsigned char)*s >= 0x80) return true;
+	return false;
+}
+
+size_t ml_shared_prefix(const char *const *files, int n)
+{
+	const char *first, *dot0;
+	size_t same, cut = 0, k;
+	int i;
+
+	if (n < 2) return 0;
+	dot0 = strrchr(files[0], '.');
+	first = after_number(files[0], dot0);
+	same = dot0 && dot0 > first ? (size_t)(dot0 - first) : strlen(first);
+	/* As far as every name agrees, after its own number */
+	for (i = 1; i < n && same; i++) {
+		const char *dot = strrchr(files[i], '.'), *p = after_number(files[i], dot);
+		size_t len = dot && dot > p ? (size_t)(dot - p) : strlen(p);
+
+		for (k = 0; k < same && k < len && first[k] == p[k]; k++) ;
+		same = k;
+	}
+	/* Back to the last " - " in it, which is where a name's parts divide */
+	for (k = 0; k + 3 <= same; k++)
+		if (!strncmp(first + k, " - ", 3)) cut = k + 3;
+	if (!cut) return 0;
+	/* And none for an album where a name would be left with only a number:
+	 * "The Test Book - 01" is a better name than "01" */
+	for (i = 0; i < n; i++) {
+		const char *dot = strrchr(files[i], '.'), *p = after_number(files[i], dot);
+		const char *end = dot && dot > p ? dot : p + strlen(p);
+
+		if (!has_word(p + cut, end)) return 0;
+	}
+	return cut;
+}
+
+bool ml_tidy_file_in(const char *name, size_t shared, char *out, size_t n)
+{
+	const char *dot = strrchr(name, '.'), *p = after_number(name, dot);
+	char cut[256];
+
+	if (!shared || !dot || p + shared >= dot) return ml_tidy_file(name, out, n);
+	/* The file's own number and whatever joined it on stay as they are, so
+	 * "07 - The Zombies - Changes.mp3" is "07 - Changes.mp3"; then the rest
+	 * of the tidying, if it wants any. */
+	if ((size_t)snprintf(cut, sizeof cut, "%.*s%s", (int)(p - name), name, p + shared) >= sizeof cut)
+		return false;
+	if (ml_tidy_file(cut, out, n)) return true;
+	return (size_t)snprintf(out, n, "%s", cut) < n;
 }
 
 /* How much of a path is its folder: "A/B/c.mp3" is 3, "c.mp3" is 0. */
@@ -317,6 +392,7 @@ static void add_album(ml_lib *l, int *acap, int *tcap, bool book,
                       const char *rel, const char *name, const names *files)
 {
 	ml_album *al;
+	size_t shared;
 	int i;
 
 	if (files->n == 0) return;
@@ -327,6 +403,8 @@ static void add_album(ml_lib *l, int *acap, int *tcap, bool book,
 	al->singles = false;
 	al->first = l->ntracks;
 	al->n = 0;
+	/* Whatever every file starts with, left off all of them (#93) */
+	shared = ml_shared_prefix((const char *const *)files->v, files->n);
 	for (i = 0; i < files->n; i++) {
 		ml_track *t;
 
@@ -335,7 +413,7 @@ static void add_album(ml_lib *l, int *acap, int *tcap, bool book,
 		if (snprintf(t->path, sizeof t->path, "%s/%s", rel, files->v[i])
 		    >= (int)sizeof t->path)
 			continue;
-		ml_track_name(files->v[i], t->name, sizeof t->name);
+		ml_track_name_in(files->v[i], shared, t->name, sizeof t->name);
 		l->ntracks++;
 		al->n++;
 	}

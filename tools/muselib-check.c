@@ -146,6 +146,116 @@ static void names(void)
 	CHECK(!ml_tidy_folder("The Bends", "Radiohead", out, sizeof out), "a tidy folder is left alone");
 }
 
+/* One album's names, for #93: what each file is shown as and renamed to. */
+static void album_case(const char *what, const char *const *files, int n,
+                       size_t want_shared, const char *const *shown, const char *const *renamed)
+{
+	char out[256];
+	size_t shared = ml_shared_prefix(files, n);
+	int i;
+
+	CHECK(shared == want_shared, "%s: %zu bytes shared, wanted %zu", what, shared, want_shared);
+	for (i = 0; i < n; i++) {
+		ml_track_name_in(files[i], shared, out, sizeof out);
+		CHECK(!strcmp(out, shown[i]), "%s: \"%s\" shows as \"%s\", wanted \"%s\"",
+		      what, files[i], out, shown[i]);
+		if (!renamed) continue;
+		if (!ml_tidy_file_in(files[i], shared, out, sizeof out)) snprintf(out, sizeof out, "(unchanged)");
+		CHECK(!strcmp(out, renamed[i]), "%s: \"%s\" renames to \"%s\", wanted \"%s\"",
+		      what, files[i], out, renamed[i]);
+	}
+}
+
+/* #93 (asked for by u/Thin-Breadfruit-3892, 2026-11-11): an album whose every
+ * file starts the same way, ending in " - ", shows and is tidied without it.
+ * The cases are names from real libraries: Eric's (the Zombies, the Hobbit,
+ * the Hydrogen Sonata, In C Remixed), and the request's shape on Weezer. */
+static void shared_names(void)
+{
+	printf("an album's shared start\n");
+	{
+		const char *f[] = { "Weezer - Weezer - 01 - My Name Is Jonas.mp3",
+		                    "Weezer - Weezer - 05 - Undone - The Sweater Song.mp3",
+		                    "Weezer - Weezer - 10 - Only In Dreams.mp3" };
+		const char *show[] = { "My Name Is Jonas", "Undone - The Sweater Song", "Only In Dreams" };
+		const char *ren[] = { "01 - My Name Is Jonas.mp3", "05 - Undone - The Sweater Song.mp3",
+		                      "10 - Only In Dreams.mp3" };
+		album_case("artist, album, number, title", f, 3, strlen("Weezer - Weezer - "), show, ren);
+	}
+	{
+		const char *f[] = { "Weezer - 01 - My Name Is Jonas.mp3", "Weezer - 04 - Buddy Holly.mp3",
+		                    "Weezer - 10 - Only In Dreams.mp3" };
+		const char *show[] = { "My Name Is Jonas", "Buddy Holly", "Only In Dreams" };
+		const char *ren[] = { "01 - My Name Is Jonas.mp3", "04 - Buddy Holly.mp3", "10 - Only In Dreams.mp3" };
+		album_case("artist, number, title", f, 3, strlen("Weezer - "), show, ren);
+	}
+	{
+		const char *f[] = { "01 - The Zombies - Care Of Cell 44.mp3", "07 - The Zombies - Changes.mp3",
+		                    "12 - The Zombies - Time Of The Season.mp3" };
+		const char *show[] = { "Care Of Cell 44", "Changes", "Time Of The Season" };
+		const char *ren[] = { "01 - Care Of Cell 44.mp3", "07 - Changes.mp3", "12 - Time Of The Season.mp3" };
+		album_case("number, then the artist", f, 3, strlen("The Zombies - "), show, ren);
+	}
+	{
+		const char *f[] = { "JRR Tolkein - The Hobbit 01-01.mp3", "JRR Tolkein - The Hobbit 01-02.mp3",
+		                    "JRR Tolkein - The Hobbit 10-21.mp3" };
+		const char *show[] = { "The Hobbit 01-01", "The Hobbit 01-02", "The Hobbit 10-21" };
+		const char *ren[] = { "The Hobbit 01-01.mp3", "The Hobbit 01-02.mp3", "The Hobbit 10-21.mp3" };
+		album_case("a book's author in front", f, 3, strlen("JRR Tolkein - "), show, ren);
+	}
+	{
+		const char *f[] = { "The Test Book - 01.mp3", "The Test Book - 02.mp3", "The Test Book - 03.mp3" };
+		const char *show[] = { "The Test Book - 01", "The Test Book - 02", "The Test Book - 03" };
+		const char *ren[] = { "(unchanged)", "(unchanged)", "(unchanged)" };
+		album_case("only a number would be left: kept whole", f, 3, 0, show, ren);
+	}
+	{
+		const char *f[] = { "Weezer - Weezer - 01 - My Name Is Jonas.mp3",
+		                    "Weezer - Weezer - 02 - No One Else.mp3", "10 - Only In Dreams.mp3" };
+		const char *show[] = { "Weezer - Weezer - 01 - My Name Is Jonas",
+		                       "Weezer - Weezer - 02 - No One Else", "Only In Dreams" };
+		album_case("one file without it: nothing comes off", f, 3, 0, show, NULL);
+	}
+	{
+		const char *f[] = { "Weezer - Weezer - 05 - Undone - The Sweater Song.mp3" };
+		const char *show[] = { "Weezer - Weezer - 05 - Undone - The Sweater Song" };
+		album_case("one file alone: nothing to compare", f, 1, 0, show, NULL);
+	}
+	{
+		const char *f[] = { "Hydrogen Sonata disc 01.mp3", "Hydrogen Sonata disc 02.mp3" };
+		const char *show[] = { "Hydrogen Sonata disc 01", "Hydrogen Sonata disc 02" };
+		album_case("shared, but no \" - \"", f, 2, 0, show, NULL);
+	}
+	{
+		const char *f[] = { "2-01 In C - Extension.mp3", "2-05 In C.mp3", "2-06 In C Remix.mp3" };
+		const char *show[] = { "In C - Extension", "In C", "In C Remix" };
+		album_case("a \" - \" in one title, not shared", f, 3, 0, show, NULL);
+	}
+	{
+		const char *f[] = { "01 Venus.mp3", "02 Cherry Blossom Girl.mp3" };
+		const char *show[] = { "Venus", "Cherry Blossom Girl" };
+		album_case("an ordinary album", f, 2, 0, show, NULL);
+	}
+
+	printf("a disc and a track\n");
+	{
+		char out[128];
+
+		ml_track_name("1-01 The System.mp3", out, sizeof out);
+		CHECK(!strcmp(out, "The System"), "disc 1, track 1: got \"%s\"", out);
+		ml_track_name("2-04 Right Stuff (10_ Version).mp3", out, sizeof out);
+		CHECK(!strcmp(out, "Right Stuff (10_ Version)"), "disc 2, track 4: got \"%s\"", out);
+		ml_track_name("3-01 It's Still Called The Blues.mp3", out, sizeof out);
+		CHECK(!strcmp(out, "It's Still Called The Blues"), "disc 3: got \"%s\"", out);
+		ml_track_name("1-800-273-8255.mp3", out, sizeof out);
+		CHECK(!strcmp(out, "1-800-273-8255"), "a title of numbers and dashes stays whole: got \"%s\"", out);
+		ml_track_name("3-Toes.mp3", out, sizeof out);
+		CHECK(!strcmp(out, "Toes"), "a number and a dash, then a name: got \"%s\"", out);
+		CHECK(!ml_tidy_file("1-01 The System.mp3", out, sizeof out),
+		      "Tidy names leaves a disc and track alone, which keeps them in order");
+	}
+}
+
 static void scan(void)
 {
 	ml_lib l;
@@ -345,6 +455,21 @@ static void card(void)
 	      "two pictures and neither named cover: no guess");
 	ml_free(&l);
 
+	printf("an album's shared start, scanned\n");
+	snprintf(c, sizeof c, "%s/shared", root);
+	mkdir(c, 0755);
+	dir("shared/Music");
+	dir("shared/Music/Weezer");
+	dir("shared/Music/Weezer/Weezer");
+	touch("shared/Music/Weezer/Weezer/Weezer - Weezer - 01 - My Name Is Jonas.mp3");
+	touch("shared/Music/Weezer/Weezer/Weezer - Weezer - 04 - Buddy Holly.mp3");
+	CHECK(ml_scan_card(c, &l), "a card with one album scans");
+	CHECK(l.ntracks == 2 && !strcmp(l.tracks[0].name, "My Name Is Jonas") &&
+	      !strcmp(l.tracks[1].name, "Buddy Holly"),
+	      "the shelf shows the titles alone: \"%s\", \"%s\"",
+	      l.ntracks > 0 ? l.tracks[0].name : "", l.ntracks > 1 ? l.tracks[1].name : "");
+	ml_free(&l);
+
 	snprintf(c, sizeof c, "%s/nothing", root);
 	CHECK(!ml_scan_card(c, &l), "a card with neither folder does not scan");
 	ml_free(&l);
@@ -359,6 +484,7 @@ int main(void)
 
 	printf("muselib: the Music and Audiobooks folders\n");
 	names();
+	shared_names();
 	scan();
 	orders();
 	card();

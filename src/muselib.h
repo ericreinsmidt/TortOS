@@ -64,8 +64,19 @@ void ml_free(ml_lib *lib);
 bool ml_is_audio(const char *name);
 
 /* The name a track is shown by: no extension, and no leading track number -
- * "03 High And Dry.mp3" is "High And Dry". */
+ * "03 High And Dry.mp3" is "High And Dry", and "1-03 The System.mp3", a disc
+ * and a track, is "The System". */
 void ml_track_name(const char *file, char *out, int n);
+
+/* What every file in an album starts with, after its own track number, up to
+ * and including the last " - " in it (#93): "Weezer - Weezer - " of "Weezer -
+ * Weezer - 04 - Buddy Holly.mp3", "The Zombies - " of "01 - The Zombies -
+ * Changes.mp3". A length in bytes, 0 for none: fewer than two files, nothing
+ * shared that ends in " - ", or a file that would be left with no letter in
+ * its name ("The Test Book - 01" stays whole). The _in forms below leave it
+ * off; ml_track_name and ml_tidy_file are them with 0. */
+size_t ml_shared_prefix(const char *const *files, int n);
+void ml_track_name_in(const char *file, size_t shared, char *out, int n);
 
 /* Names as the shelf shows them, the card untouched. A name with no spaces
  * whose words are joined by dots or underscores, the way some downloads come
@@ -82,6 +93,7 @@ void ml_clean_album(char *s, const char *artist);
  * Music.mp3" is "01 American Music.mp3", and a folder is named as the shelf
  * shows it. False when there is nothing to change. */
 bool ml_tidy_file(const char *name, char *out, size_t n);
+bool ml_tidy_file_in(const char *name, size_t shared, char *out, size_t n);
 bool ml_tidy_folder(const char *name, const char *artist, char *out, size_t n);
 
 /* The album `track` - a path relative to the root - is in, or -1. By folder,

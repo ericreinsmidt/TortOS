@@ -461,7 +461,10 @@ shows whole, on the shelf and on Now Playing, however tall it is.
 **Tidy names** puts the names the shelf shows on the card itself. It is a
 button on Down To The Wire's and Over The Hare's page, in any folder inside
 `Music/` or `Audiobooks/`. Dots and underscores between words become spaces,
-so `03.Used.To.Be.mp3` becomes `03 Used To Be.mp3`, and the folder's own name
+so `03.Used.To.Be.mp3` becomes `03 Used To Be.mp3`. A start every file in the
+folder shares and that ends in a dash, like `Artist - Album - ` in front of
+each title, comes off too, on the shelf and in the rename, unless a name would
+be left with only its number. The folder's own name
 loses an artist's name at its front, a release year and anything after it,
 and words like FLAC, WEB or 320kbps. Every rename is listed first, the old name
 above the new, and nothing changes until you press Rename all. A name that
