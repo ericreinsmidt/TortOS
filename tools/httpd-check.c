@@ -22,11 +22,14 @@
  *     overflow it
  *   - the end of a request, reported once and as what it was, whole or cut
  *     off, so a screen showing a transfer knows when to stop showing it
+ *   - an upload refused before its body, whose reason must still reach a
+ *     client that goes on sending it
  *
  * No device, no browser. One process, two sockets, and bytes chosen by hand.
  */
 #include <errno.h>
 #include <pthread.h>
+#include <signal.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -67,7 +70,13 @@ static void handler(httpd_req *r, bool done, void *ctx)
 
 	if (!done) {
 		/* First call: decide what happens to the body. */
-		if (!strcmp(m, "PUT")) {
+		if (!strcmp(m, "PUT") && !strcmp(p, "/refuse")) {
+			/* Turned down before its body, as the device turns down a
+			 * file with no room for it. */
+			httpd_want_body(r, HTTPD_BODY_NONE, NULL);
+			httpd_reply_status(r, 507, "not enough room");
+			return;
+		} else if (!strcmp(m, "PUT")) {
 			httpd_want_body(r, HTTPD_BODY_FILE, g_sink);
 		} else if (!strcmp(m, "POST")) {
 			if (httpd_content_len(r) > HTTPD_MEM_MAX) {
@@ -572,6 +581,41 @@ int main(void)
 		CHECK(g_ends == 1 && g_end_whole == 0,
 		      "an upload cut off halfway reported its end %d time(s), whole=%d",
 		      g_ends, g_end_whole);
+	}
+
+	/* #90: the server used to answer a refused upload and close at once, and
+	 * a browser still sending saw only a broken connection, so a file refused
+	 * for its name or for room said "connection lost". A megabyte, well past
+	 * what the sockets' buffers hold, so the old way fails here too. */
+	printf("  a refused upload is answered after its body, and the connection stays:\n");
+	fresh(tmpf);
+	remove(tmpsink);
+	{
+		static char body[1 << 20];
+		const char *again = "GET /echo?v=again HTTP/1.1\r\nHost: x\r\n\r\n";
+		int fd = cl_connect();
+		char req[256];
+		struct stat st;
+		bool sent;
+
+		/* The old way broke the connection under this write, and a broken
+		 * pipe would end the check rather than fail it. */
+		signal(SIGPIPE, SIG_IGN);
+		memset(body, 'x', sizeof body);
+		snprintf(req, sizeof req,
+		         "PUT /refuse HTTP/1.1\r\nHost: x\r\nContent-Length: %zu\r\n\r\n",
+		         sizeof body);
+		sent = cl_write(fd, req, strlen(req)) && cl_write(fd, body, sizeof body);
+		CHECK(sent, "the server stopped reading a refused upload before its end");
+		talk(fd, NULL, 0, resp, sizeof resp);
+		CHECK(status_of(resp) == 507 && strstr(body_of(resp), "not enough room"),
+		      "a refused upload got %d, without its reason", status_of(resp));
+		talk(fd, again, strlen(again), resp, sizeof resp);
+		CHECK(status_of(resp) == 200 && !strcmp(body_of(resp), "again"),
+		      "the next request on that connection got %d", status_of(resp));
+		CHECK(stat(tmpsink, &st) != 0, "a refused upload left a file behind");
+		close(fd);
+		settle();
 	}
 
 	shutdown_server();

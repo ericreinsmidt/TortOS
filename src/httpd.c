@@ -478,23 +478,31 @@ static bool consume(conn *c, httpd_handler fn, void *ctx)
 			/* First call: the handler says what to do with the body, and may
 			 * answer outright instead.
 			 *
-			 * Whether that ends the connection depends on whether a body is
-			 * still coming. A GET has none, so replying here is simply a fast
-			 * answer and the next request may already be in the buffer behind
-			 * it. A refused PUT has one, and those bytes are about to arrive
-			 * with nothing willing to read them - after which this connection
-			 * cannot find where the next request starts, so it closes.
+			 * What happens next depends on whether a body is still coming. A
+			 * GET has none, so replying here is simply a fast answer and the
+			 * next request may already be in the buffer behind it.
 			 *
-			 * Conflating the two closed the connection after every GET, which
-			 * looked exactly like the pipelining bug this consumer was written
-			 * to fix and was in fact a second one hiding behind it. */
+			 * A refused PUT has one. It used to close here, but the browser
+			 * was still sending, saw the connection break and never read the
+			 * answer, so a file refused for its name or for room said only
+			 * "connection lost" (#90; on the Brick 2026-11-16, a 100 MB file
+			 * named with a ? did, a 10 KB one gave the reason). So the body
+			 * is read and thrown away, and the answer goes after its last
+			 * byte, the way every upload that is taken is answered. It costs
+			 * the refused file's whole trip over the cable, and the connection
+			 * stays open for the next request.
+			 *
+			 * Treating a GET's answer as a refusal closed the connection after
+			 * every GET, which looked exactly like the pipelining bug this
+			 * consumer was written to fix and was in fact a second one hiding
+			 * behind it. */
 			c->r.seen = true;
 			fn(&c->r, false, ctx);
-			if (c->r.replied) {
-				if (c->r.content_len > 0) c->close_after = true;
+			if (c->r.replied && c->r.content_len <= 0) {
 				c->st = C_RESP;
 				return true;
 			}
+			if (c->r.replied) c->r.mode = HTTPD_BODY_NONE;
 			c->st = C_BODY;
 			continue;
 		}
@@ -512,7 +520,7 @@ static bool consume(conn *c, httpd_handler fn, void *ctx)
 				 * upload never showed it, because its handler only renames
 				 * the file, and the bytes landed under the new name after. */
 				if (c->r.sink_f) { fclose(c->r.sink_f); c->r.sink_f = NULL; }
-				fn(&c->r, true, ctx);
+				if (!c->r.replied) fn(&c->r, true, ctx);   /* a refusal is answered */
 				begin_response(c);
 				return true;
 			}
