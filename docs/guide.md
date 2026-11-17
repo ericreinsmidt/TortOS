@@ -458,6 +458,14 @@ by author or by title. A book's cover is the one its files carry, or the
 picture in its folder: one named cover or folder, or the only one there. It
 shows whole, on the shelf and on Now Playing, however tall it is.
 
+A book's name is its author and its title, from its files' tags when they have
+them: the author over the title on its card, "author - title" under it, and the
+title alone at the top of Now Playing. An author's folder wins over the tags,
+and a book with no tags is named by its folder, `Author - Title` or just the
+title. An author tagged "Banks, Iain M" shows as Iain M. Banks and sorts under
+B. In a book's files and on its Now Playing, the title comes off the front of a
+file's name, so "The Hobbit 01-03" is "01-03".
+
 **Tidy names** puts the names the shelf shows on the card itself. It is a
 button on Down To The Wire's and Over The Hare's page, in any folder inside
 `Music/` or `Audiobooks/`. Dots and underscores between words become spaces,
@@ -519,8 +527,8 @@ the music, the volume keys and the mute switch all carry on as before. Pause
 the music, or let the album end, and the game is heard again within a tenth of
 a second. SELECT or START in the in-game menu is how to switch between them mid-game.
 
-An album's tracks are a list over its shelf, with what is playing under a rule
-at the foot. A on a track plays the album from there and opens Now Playing; on
+An album's tracks are a list over its shelf, the one playing or paused marked
+so. A on a track plays the album from there and opens Now Playing; on
 the track already playing it just opens Now Playing. The shoulders and the
 d-pad's sides do what they do on Now Playing. Auto Off waits while music plays,
 the way it does on the charger.

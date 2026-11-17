@@ -6,6 +6,7 @@
 #include <stddef.h>
 
 #include "library.h"
+#include "tags.h"
 
 /* What is in /mnt/SDCARD/Music and /mnt/SDCARD/Audiobooks, as Muse's screen
  * browses it: artists, their albums, and each album's tracks. A book is an
@@ -96,6 +97,35 @@ bool ml_tidy_file(const char *name, char *out, size_t n);
 bool ml_tidy_file_in(const char *name, size_t shared, char *out, size_t n);
 bool ml_tidy_folder(const char *name, const char *artist, char *out, size_t n);
 
+/* A BOOK'S NAMES (#103), as Lore shows them: who wrote it, what it is called,
+ * and what it sorts by among the authors. From the most deliberate source
+ * there is:
+ *
+ *   author  the folder it was filed under, Audiobooks/<author>/<book>
+ *           (`author_folder`, NULL for a book straight in Audiobooks); then
+ *           its first file's tags, album artist before artist; then the
+ *           book's folder's name up to its first " - ", a guess. "Banks, Iain
+ *           M" is shown "Iain M. Banks" when the shape leaves no doubt, and
+ *           sorts as it was written.
+ *   title   the album tag; a lone file's title tag; the folder's name after
+ *           its last " - ". Without a series or edition at its end, in
+ *           brackets ("(Culture book 10)", "[Unabridged]") or after a colon
+ *           naming a book's number (": Dungeon Crawler Carl, Book 3"), and
+ *           never left empty.
+ *
+ * `t` is the first file's tags, or NULL for none; `files` how many the book
+ * has. An empty author when nothing names one, and an empty sort with it, so
+ * such a book sorts after those that have one. */
+typedef struct { char author[128], title[128], sort[128]; } ml_book_names;
+void ml_book_name(const char *folder, const char *author_folder, const file_tags *t,
+                  int files, ml_book_names *out);
+
+/* A file's name under its book's title, without the title in front: "The
+ * Hobbit 01-03" under "The Hobbit" is "01-03". A leading The, A or An is passed
+ * over on both, and case is not minded. `name` itself when it does not start
+ * with the title, or nothing would be left. */
+const char *ml_drop_title(const char *name, const char *title, char *out, size_t n);
+
 /* The album `track` - a path relative to the root - is in, or -1. By folder,
  * not by name: two artists can each have a "Greatest Hits", and the folder is
  * the one thing that tells them apart. */
@@ -136,7 +166,13 @@ ml_order ml_order_index(const char *name);
 
 /* The shelf of one kind in order `by`: out[k] is the album card k is, for
  * every album that is a book or is not, as `books` says. Returns how many.
- * Out of memory it is the scan's order, which is a shelf and not a wrong one. */
-int ml_shelf_order(const ml_lib *l, ml_order by, bool books, int *out);
+ * Out of memory it is the scan's order, which is a shelf and not a wrong one.
+ *
+ * Books with `names` (one per album, ml_book_name's) go by those (#103): by
+ * author, their sort - "Banks, Iain M" under B however it is shown - and a
+ * book with no author after the rest; by title, their title. NULL for the
+ * folders' names, and for music. */
+int ml_shelf_order(const ml_lib *l, ml_order by, bool books, const ml_book_names *names,
+                   int *out);
 
 #endif

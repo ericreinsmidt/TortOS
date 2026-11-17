@@ -485,6 +485,10 @@ static int g_muse_switch = -1;
  * and A on it starts it over. Eric's, 2026-09-27. */
 static bool *g_book_done;
 
+/* Each book's author, title and sort, one per album in g_muse like
+ * g_book_done, and empty for music (#103). See book_names_find. */
+static ml_book_names *g_book_names;
+
 /* The card holding the books (Lore's) or the music (Muse's), or -1 when the
  * card has none of that kind. */
 static int muse_card(const app *a, bool books)
@@ -514,6 +518,115 @@ static void book_key(int al, char *out, size_t n)
 	const char *slash = strrchr(p, '/');
 
 	snprintf(out, n, "book.%.*s", slash ? (int)(slash - p) : 0, p);
+}
+
+/* A BOOK'S NAMES (#103), for every book on the card, from its folders and
+ * its first file's tags (ml_book_name says which wins). The tags are kept in
+ * the card's library, under "booktags.<the book's folder>", with the first
+ * file's size and time: a book read once is not read again until that file
+ * changes, so the scan at power-on reads only books new to the card. Reading
+ * one cost about 1 ms on the Brick's card, 3 to 5 ms for an M4B whose tags
+ * come after its audio (2026-11-16).
+ *
+ * Kept as "<size>\t<time>\t<album artist>\t<artist>\t<album>\t<title>", a tab
+ * or a line break in a tag made a space so the fields stay apart. A book with
+ * no tags is kept too, with the four empty, so it is not read every time. */
+static void tag_field(char *out, size_t n, const char **p)
+{
+	const char *tab = strchr(*p, '\t');
+	size_t len = tab ? (size_t)(tab - *p) : strlen(*p);
+
+	snprintf(out, n, "%.*s", (int)len, *p);
+	*p = tab ? tab + 1 : *p + len;
+}
+
+static void tag_put(char *out, size_t n, size_t *k, const char *s)
+{
+	for (; *s && *k + 2 < n; s++) out[(*k)++] = (*s == '\t' || *s == '\n' || *s == '\r') ? ' ' : *s;
+	out[(*k)++] = '\t';
+	out[*k] = '\0';
+}
+
+/* Book `al`'s first file's tags: remembered when that file is as it was,
+ * read and remembered when not. True when they were read just now. */
+static bool book_tags(int al, file_tags *t)
+{
+	const char *first = g_muse.tracks[g_muse.albums[al].first].path, *slash = strrchr(first, '/');
+	char path[LIB_PATH * 2], key[LIB_PATH + 16], val[1024], kept[64], now[64];
+	struct stat st;
+	const char *p = val;
+	size_t k;
+
+	memset(t, 0, sizeof *t);
+	snprintf(path, sizeof path, "%s/%s", g_muse_root, first);
+	if (stat(path, &st) != 0) return false;
+	snprintf(key, sizeof key, "booktags.%.*s", slash ? (int)(slash - first) : 0, first);
+	snprintf(now, sizeof now, "%lld\t%lld", (long long)st.st_size, (long long)st.st_mtime);
+
+	/* The size and time it was kept with, then the four */
+	db_get_str(db_lib(), key, val, sizeof val, "");
+	tag_field(kept, sizeof kept, &p);
+	k = strlen(kept);
+	if (k + 1 < sizeof kept) kept[k++] = '\t';
+	tag_field(kept + k, sizeof kept - k, &p);
+	if (val[0] && !strcmp(kept, now)) {
+		tag_field(t->album_artist, sizeof t->album_artist, &p);
+		tag_field(t->artist, sizeof t->artist, &p);
+		tag_field(t->album, sizeof t->album, &p);
+		tag_field(t->title, sizeof t->title, &p);
+		return false;
+	}
+
+	tags_read(path, t);
+	k = 0;
+	snprintf(kept, sizeof kept, "%lld", (long long)st.st_size);
+	tag_put(val, sizeof val, &k, kept);
+	snprintf(kept, sizeof kept, "%lld", (long long)st.st_mtime);
+	tag_put(val, sizeof val, &k, kept);
+	tag_put(val, sizeof val, &k, t->album_artist);
+	tag_put(val, sizeof val, &k, t->artist);
+	tag_put(val, sizeof val, &k, t->album);
+	tag_put(val, sizeof val, &k, t->title);
+	if (k) val[k - 1] = '\0';                 /* no tab after the last */
+	db_set_str(db_lib(), key, val);
+	return true;
+}
+
+/* Book `al`'s names, or NULL when it is music or has none yet */
+static const ml_book_names *book_names(int al)
+{
+	if (!g_book_names || al < 0 || al >= g_muse.nalbums || !g_muse.albums[al].book ||
+	    !g_book_names[al].title[0])
+		return NULL;
+	return &g_book_names[al];
+}
+
+/* Every book's names, after a scan */
+static void book_names_find(void)
+{
+	unsigned t0 = plat_now_ms();
+	int i, books = 0, read = 0;
+
+	free(g_book_names);
+	g_book_names = calloc((size_t)g_muse.nalbums, sizeof *g_book_names);
+	if (!g_book_names) return;
+	for (i = 0; i < g_muse.nalbums; i++) {
+		const ml_album *b = &g_muse.albums[i];
+		const char *first = g_muse.tracks[b->first].path, *p;
+		int slashes = 0;
+		file_tags t;
+
+		if (!b->book) continue;
+		books++;
+		if (book_tags(i, &t)) read++;
+		/* Audiobooks/<author>/<book>/<file>: filed under its author, whose
+		 * folder is the book's artist in the scan */
+		for (p = first; *p; p++) if (*p == '/') slashes++;
+		ml_book_name(b->name, slashes >= 3 ? g_muse.artists[muse_artist_of(i)].name : NULL,
+		             &t, b->n, &g_book_names[i]);
+	}
+	fprintf(stderr, "scan: %-16s %d books named, %d read from their tags, in %u ms\n", "Lore",
+	        books, read, plat_now_ms() - t0);
 }
 
 /* Lore's last book (#92), so START can open on it paused after power-on or
@@ -3515,12 +3628,10 @@ static void draw_game_text(app *a, sysview *v, const system_cfg *s, int idx)
 			const char *under = g->name;
 			int al = v->album && idx >= 0 && idx < v->list.count ? v->album[idx] : -1;
 
-			/* A book says it is finished there, and says nothing rather than
-			 * its own name again when it is a folder with no author above it. */
-			if (al >= 0 && g_muse.albums[al].book) {
-				if (g_book_done && g_book_done[al]) under = "Finished";
-				else if (!strcmp(g->name, g->title)) under = "";
-			}
+			/* A book says it is finished there, and nothing else: its author
+			 * is in its label already (#103), or it has none. */
+			if (al >= 0 && g_muse.albums[al].book)
+				under = g_book_done && g_book_done[al] ? "Finished" : "";
 			ui_fit_text(ui_font(UI_F_MENU), under, afit, sizeof afit, boxw);
 			ui_text(a->r, ui_font(UI_F_MENU), afit, tx, 40 + line + 4, 0,
 			        UI_TEXT_DIM);
@@ -9199,9 +9310,12 @@ static void np_cover(app *a, int al)
 		if (!g_np.tex) g_cov[al].st = COV_NONE;
 	}
 	if (!g_np.tex && g_cov[al].st == COV_NONE) {
-		g_np.tex = ui_make_cover(a->r, g_muse.albums[al].name,
-		                         g_muse.albums[al].book ? LORE_ACCENT : MUSE_ACCENT,
-		                         &w, &h);
+		const ml_book_names *bn = book_names(al);
+
+		g_np.tex = bn ? ui_make_book_cover(a->r, bn->author, bn->title, LORE_ACCENT, &w, &h)
+		              : ui_make_cover(a->r, g_muse.albums[al].name,
+		                              g_muse.albums[al].book ? LORE_ACCENT : MUSE_ACCENT,
+		                              &w, &h);
 	}
 	g_np.done = g_np.tex != NULL;
 }
@@ -9231,9 +9345,13 @@ static void muse_card_want(app *a, int s, int i)
 		g_cov[al].st = COV_NONE;             /* there, and not a picture */
 	}
 	if (g_cov && g_cov[al].st == COV_NONE) {
-		v->tex[i] = ui_make_cover(a->r, v->list.items[i].title,
-		                          v->books ? LORE_ACCENT : MUSE_ACCENT,
-		                          &v->tw[i], &v->th[i]);
+		const ml_book_names *bn = book_names(al);
+
+		v->tex[i] = bn ? ui_make_book_cover(a->r, bn->author, bn->title, LORE_ACCENT,
+		                                    &v->tw[i], &v->th[i])
+		               : ui_make_cover(a->r, v->list.items[i].title,
+		                               v->books ? LORE_ACCENT : MUSE_ACCENT,
+		                               &v->tw[i], &v->th[i]);
 		v->cb[i] = 1.0f;
 	}
 }
@@ -9367,7 +9485,7 @@ static unsigned np_draw(app *a, const mu_now *mn, const char *next)
 	                  : mn->state == MU_PAUSED  ? "Paused" : "Stopped";
 	int book = musec_is_book() ? ml_album_of(&g_muse, musec_track(mn->index)) : -1;
 	double k = mn->len > 0 ? mn->at / mn->len : 0;
-	char t0[16], t1[16], line[200], fit[200];
+	char t0[16], t1[16], line[200];
 	int y, bar, fill, left, right;
 
 	/* A book played to its end says so, rather than that it stopped. */
@@ -9433,7 +9551,24 @@ static unsigned np_draw(app *a, const mu_now *mn, const char *next)
 	/* Room under it for the larger mark and for the title to stand clear of
 	 * the line above - which read as one block with it at 6px. */
 	y += ui_font_line(UI_F_META) + 24;
-	{
+	if (book >= 0 && book_names(book) && mn->index >= 0 && mn->index < g_muse.albums[book].n) {
+		/* A book (#103): its title, then where in it - a chapter with a
+		 * name of its own, or the file without the title in front ("01-03",
+		 * "disc 03"). No author: the cover beside it carries one, and so
+		 * does the card drawn when there is none. */
+		const ml_book_names *bn = book_names(book);
+		char chap[128], file[128];
+		const char *where = ml_drop_title(g_muse.tracks[g_muse.albums[book].first + mn->index].name,
+		                                  bn->title, file, sizeof file);
+
+		if (musec_chapters() > 1) {
+			chapter_label(musec_chapter_now() < 0 ? 0 : musec_chapter_now(), chap, sizeof chap);
+			if (strncmp(chap, "Chapter ", 8) != 0) where = chap;
+		}
+		np_line(r, ui_font(UI_F_TITLE), bn->title, y, phase, UI_TEXT, &wait);
+		y += ui_font_line(UI_F_TITLE) + 10;
+		np_line(r, ui_font(UI_F_MENU), where, y, phase, UI_TEXT_SOFT, &wait);
+	} else {
 		/* A chapter with a title of its own is what is playing; one that
 		 * is only a number leaves the book's title there. */
 		char chap[128];
@@ -9444,11 +9579,11 @@ static unsigned np_draw(app *a, const mu_now *mn, const char *next)
 			if (strncmp(chap, "Chapter ", 8) != 0) top = chap;
 		}
 		np_line(r, ui_font(UI_F_TITLE), top, y, phase, UI_TEXT, &wait);
+		y += ui_font_line(UI_F_TITLE) + 10;
+		np_line(r, ui_font(UI_F_MENU), mn->artist, y, phase, UI_TEXT_SOFT, &wait);
+		y += ui_font_line(UI_F_MENU);
+		np_line(r, ui_font(UI_F_MENU), mn->album, y, phase, UI_TEXT_DIM, &wait);
 	}
-	y += ui_font_line(UI_F_TITLE) + 10;
-	np_line(r, ui_font(UI_F_MENU), mn->artist, y, phase, UI_TEXT_SOFT, &wait);
-	y += ui_font_line(UI_F_MENU);
-	np_line(r, ui_font(UI_F_MENU), mn->album, y, phase, UI_TEXT_DIM, &wait);
 
 	/* Where in the track. What is left rather than the whole length on the
 	 * right, because the question is usually how long until the next one. */
@@ -9472,11 +9607,12 @@ static unsigned np_draw(app *a, const mu_now *mn, const char *next)
 	 * hours pushed them into: "16:54:47Stopped". */
 	if (state) ui_text(r, fs, state, (left + right) / 2, bar + 16, 0, acc);
 
+	/* Slides like the words above it when it is too long, rather than being
+	 * cut short where it can't be read */
 	if (next && next[0]) {
 		snprintf(line, sizeof line, "Next: %s", next);
-		ui_fit_text(fs, line, fit, sizeof fit, NP_TW);
-		ui_text(r, fs, fit, NP_TX, NP_Y + NP_SIDE - ui_font_height(UI_F_META), -1,
-		        UI_TEXT_DIM);
+		np_line(r, fs, line, NP_Y + NP_SIDE - ui_font_height(UI_F_META), phase,
+		        UI_TEXT_DIM, &wait);
 	}
 
 	ui_text(r, fs, musec_is_book()
@@ -9686,9 +9822,27 @@ static muse_exit muse_now_screen(app *a)
 		if (musec_is_book() && musec_chapters() > 1 &&
 		    musec_chapter_now() + 1 < musec_chapters())
 			chapter_label(musec_chapter_now() + 1, next, sizeof next);
-		else if ((musec_is_book() || musec_mode() != MUQ_REPEAT_ONE) && (nt = musec_upcoming()))
+		else if ((musec_is_book() || musec_mode() != MUQ_REPEAT_ONE) && (nt = musec_upcoming())) {
+			int al = ml_album_of(&g_muse, nt), i;
+			const ml_book_names *bn = book_names(al);
+			char file[128];
+
+			/* The name its row in the files list has, which the start its
+			 * files all share is already gone from; the file's own name
+			 * if it isn't in the library */
 			ml_track_name(strrchr(nt, '/') ? strrchr(nt, '/') + 1 : nt,
 			              next, sizeof next);
+			for (i = 0; al >= 0 && i < g_muse.albums[al].n; i++) {
+				const ml_track *t = &g_muse.tracks[g_muse.albums[al].first + i];
+
+				if (!strcmp(t->path, nt)) {
+					snprintf(next, sizeof next, "%s", t->name);
+					break;
+				}
+			}
+			if (bn && ml_drop_title(next, bn->title, file, sizeof file) == file)
+				snprintf(next, sizeof next, "%s", file);
+		}
 
 		/* Drawn when what it shows has changed, not every pass. This is the
 		 * screen left open for the length of an album, and a present a frame
@@ -9781,15 +9935,19 @@ static muse_exit muse_tracks(app *a, int album, bool now)
 	muse_exit how = MUSE_BACK;
 	menu_row *rows;
 	char (*vals)[24];
-	char heading[300], note[300], t0[16], t1[16];
+	char (*shown)[128];          /* a book's files, without its title in front */
+	char heading[300];
 	const ml_album *al;
+	const ml_book_names *bn;
 
 	if (album < 0 || album >= g_muse.nalbums || g_muse.nartists == 0) return MUSE_BACK;
 	al = &g_muse.albums[album];
 	art = muse_artist_of(album);
+	bn = book_names(album);
 	rows = calloc((size_t)al->n + 4, sizeof *rows);
 	vals = calloc((size_t)al->n + 4, sizeof *vals);
-	if (!rows || !vals) { free(rows); free(vals); return MUSE_BACK; }
+	shown = calloc((size_t)al->n + 1, sizeof *shown);
+	if (!rows || !vals || !shown) { free(rows); free(vals); free(shown); return MUSE_BACK; }
 
 	/* On the track that is playing, when it is one of these. */
 	if (muse_playing_album(&i) == album) sel = i;
@@ -9818,6 +9976,9 @@ static muse_exit muse_tracks(app *a, int album, bool now)
 
 		snprintf(heading, sizeof heading, "%s\n%s", al->name,
 		         g_muse.artists[art].name);
+		/* A book: its title, then its author, or its title alone (#103) */
+		if (bn && bn->author[0]) snprintf(heading, sizeof heading, "%s\n%s", bn->title, bn->author);
+		else if (bn) snprintf(heading, sizeof heading, "%s", bn->title);
 		for (i = 0; i < al->n; i++, n++) {
 			const ml_track *t = &g_muse.tracks[al->first + i];
 			/* Every row a value, if only an empty one: a list with a value
@@ -9830,21 +9991,12 @@ static muse_exit muse_tracks(app *a, int album, bool now)
 			if (playing[0] && !strcmp(playing, t->path))
 				v = mn->state == MU_PAUSED ? "paused" : "playing";
 			rows[n] = (menu_row){ t->name, v, true };
+			/* Under a heading that names the book, "The Hobbit 01-03" is
+			 * "01-03" */
+			if (bn) rows[n].label = ml_drop_title(t->name, bn->title, shown[i], sizeof shown[i]);
 		}
 		items = n;
 		if (sel >= items) sel = items ? items - 1 : 0;
-
-		/* What is playing, under a rule, even when it is another album's -
-		 * the list is a way to reach music, and the music is the point. */
-		if (loaded) {
-			mmss(t0, sizeof t0, mn->at);
-			mmss(t1, sizeof t1, mn->len);
-			snprintf(note, sizeof note, "%s%s  -  %s   %s / %s",
-			         mn->state == MU_PAUSED ? "Paused: " : "", mn->title,
-			         mn->artist[0] ? mn->artist : mn->album, t0, t1);
-			rows[n++] = MENU_RULE;
-			rows[n++] = MENU_NOTE(note);
-		}
 
 		if (items > 0) {
 			if (in_repeat(&a->in, IN_UP))   sel = (sel + items - 1) % items;
@@ -9909,6 +10061,7 @@ static muse_exit muse_tracks(app *a, int album, bool now)
 
 	free(rows);
 	free(vals);
+	free(shown);
 	plat_input_flush();
 	memset(&a->in, 0, sizeof a->in);
 	return how;
@@ -12053,13 +12206,23 @@ static void muse_order_view(sysview *v)
 
 	/* The arrays hold every album; the shelf is its card's kind. */
 	if (!v->album) return;
-	v->list.count = ml_shelf_order(&g_muse, (ml_order)v->sort, v->books, v->album);
+	v->list.count = ml_shelf_order(&g_muse, (ml_order)v->sort, v->books,
+	                               v->books ? g_book_names : NULL, v->album);
 	for (k = 0; k < v->list.count; k++) {
 		game_entry *e = &v->list.items[k];
 		int al = v->album[k];
+		const ml_book_names *bn = book_names(al);
 
 		snprintf(e->name, sizeof e->name, "%s", g_muse.artists[muse_artist_of(al)].name);
 		snprintf(e->title, sizeof e->title, "%s", g_muse.albums[al].name);
+		/* A book by its names (#103): "author - title" over the card, and
+		 * its sort for the letter jump, so B jumps to Banks however he is
+		 * shown */
+		if (bn) {
+			if (bn->author[0]) snprintf(e->title, sizeof e->title, "%s - %s", bn->author, bn->title);
+			else snprintf(e->title, sizeof e->title, "%s", bn->title);
+			snprintf(e->name, sizeof e->name, "%s", bn->sort[0] ? bn->sort : bn->title);
+		}
 		muse_album_dir(al, e->file, sizeof e->file);
 	}
 	v->jump_by_name = v->sort == ML_BY_ARTIST;
@@ -12347,6 +12510,8 @@ static void build_muse_shelf(app *a)
 	g_cov = NULL;
 	free(g_book_done);
 	g_book_done = NULL;
+	free(g_book_names);
+	g_book_names = NULL;
 	np_forget();
 	snprintf(g_muse_root, sizeof g_muse_root, "%s", P_CARD);
 	muse_tidy_singles();
@@ -12366,6 +12531,7 @@ static void build_muse_shelf(app *a)
 		db_get_str(db_dev(), key, val, sizeof val, "");
 		g_book_done[i] = !strcmp(val, "finished");
 	}
+	book_names_find();
 	muse_add_card(a, true);
 	muse_add_card(a, false);
 	fprintf(stderr, "scan: %-16s %d artists, %d albums, %d books, %d tracks\n", "Muse",

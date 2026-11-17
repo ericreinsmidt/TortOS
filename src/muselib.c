@@ -163,6 +163,166 @@ bool ml_tidy_file(const char *name, char *out, size_t n)
 	return strcmp(out, name) != 0;
 }
 
+/* ---- a book's names (#103) ---------------------------------------------- */
+
+/* `s` into `out` without the spaces round it */
+static void trimmed(char *out, size_t n, const char *s)
+{
+	size_t len;
+
+	while (*s == ' ') s++;
+	len = strlen(s);
+	while (len && s[len - 1] == ' ') len--;
+	snprintf(out, n, "%.*s", (int)len, s);
+}
+
+/* Whether `s` names a book's number: a word "Book", "Volume", "Vol." or
+ * "Vol" with a number after it, or "#" and a number */
+static bool names_a_number(const char *s)
+{
+	static const char *const words[] = { "book ", "volume ", "vol. ", "vol ", NULL };
+	const char *p;
+	int i;
+
+	for (p = s; *p; p++) {
+		if (p > s && p[-1] != ' ' && p[-1] != ',') continue;      /* a word's start */
+		if (p[0] == '#' && isdigit((unsigned char)p[1])) return true;
+		for (i = 0; words[i]; i++) {
+			size_t k = strlen(words[i]);
+
+			if (!strncasecmp(p, words[i], k) && isdigit((unsigned char)p[k])) return true;
+		}
+	}
+	return false;
+}
+
+/* A title without a series or edition at its end: "(Culture book 10)",
+ * "[Unabridged]", or ": Dungeon Crawler Carl, Book 3" - the colon only when
+ * what follows it names a book's number, so a subtitle stays. Never empty:
+ * a title that is nothing but brackets is kept. */
+static void clean_title(char *s, size_t n)
+{
+	char was[128], *c;
+	size_t len;
+
+	snprintf(was, sizeof was, "%s", s);
+	len = strlen(s);
+	if (len && (s[len - 1] == ')' || s[len - 1] == ']')) {
+		char *open = strrchr(s, s[len - 1] == ')' ? '(' : '[');
+
+		if (open && open > s) {
+			*open = '\0';
+			trimmed(was, sizeof was, s);
+			snprintf(s, n, "%s", was);
+		}
+	}
+	if ((c = strstr(s, ": ")) && c > s && names_a_number(c + 2)) *c = '\0';
+	if (!s[0]) snprintf(s, n, "%s", was);
+}
+
+/* "Banks, Iain M" as "Iain M. Banks", when nothing else could be meant: one
+ * comma; before it one word, or a surname with a particle ("Le Guin", "van
+ * Vogt"); after it one to three names or initials; no "&", ";" or " and ".
+ * Two authors, "Neil Gaiman, Terry Pratchett", have two words before theirs.
+ * A lone capital is an initial and gets its full stop. */
+static void turn_round(const char *name, char *out, size_t n)
+{
+	static const char *const particles[] = {
+		"le ", "la ", "de ", "di ", "da ", "du ", "del ", "van ", "von ", "der ", "den ", NULL
+	};
+	const char *comma = strchr(name, ','), *p, *q;
+	char last[128], first[128];
+	size_t k = 0;
+	int words = 1, given = 0, i;
+	bool particle = false;
+
+	snprintf(out, n, "%s", name);
+	if (!comma || strchr(comma + 1, ',') || strchr(name, '&') || strchr(name, ';') ||
+	    strstr(name, " and ") || strstr(name, " And "))
+		return;
+	snprintf(last, sizeof last, "%.*s", (int)(comma - name), name);
+	for (p = last; *p; p++) if (*p == ' ') words++;
+	for (i = 0; particles[i]; i++)
+		if (!strncasecmp(last, particles[i], strlen(particles[i]))) particle = true;
+	if (!last[0] || (words > 1 && !particle)) return;
+	for (p = comma + 1; *p == ' '; p++) ;
+	while (*p) {
+		for (q = p; *q && *q != ' '; q++) ;
+		if (++given > 3) return;
+		if (k) first[k++] = ' ';
+		if (q - p == 1 && isupper((unsigned char)*p)) {
+			if (k + 2 >= sizeof first) return;
+			first[k++] = *p;
+			first[k++] = '.';
+		} else {
+			if (k + (size_t)(q - p) >= sizeof first) return;
+			memcpy(first + k, p, (size_t)(q - p));
+			k += (size_t)(q - p);
+		}
+		for (p = q; *p == ' '; p++) ;
+	}
+	first[k] = '\0';
+	if (!given) return;
+	snprintf(out, n, "%s %s", first, last);
+}
+
+void ml_book_name(const char *folder, const char *author_folder, const file_tags *t,
+                  int files, ml_book_names *out)
+{
+	char author[128] = "", title[128] = "", tag[128];
+	const char *d, *last = folder;
+
+	/* Who wrote it: a folder filed under, the tags, then a guess */
+	if (author_folder && author_folder[0]) trimmed(author, sizeof author, author_folder);
+	if (!author[0] && t) trimmed(author, sizeof author, t->album_artist);
+	if (!author[0] && t) trimmed(author, sizeof author, t->artist);
+	if (!author[0] && !author_folder && (d = strstr(folder, " - ")))
+		snprintf(author, sizeof author, "%.*s", (int)(d - folder), folder);
+
+	/* What it is called: the album, a lone file's title, the folder */
+	if (t) trimmed(title, sizeof title, t->album);
+	if (!title[0] && t && files == 1) trimmed(title, sizeof title, t->title);
+	if (!title[0]) {
+		for (d = folder; (d = strstr(d, " - ")); d += 3) last = d + 3;
+		trimmed(tag, sizeof tag, last);
+		snprintf(title, sizeof title, "%s", tag[0] ? tag : folder);
+	}
+	clean_title(title, sizeof title);
+
+	snprintf(out->title, sizeof out->title, "%s", title);
+	turn_round(author, out->author, sizeof out->author);
+	snprintf(out->sort, sizeof out->sort, "%s", author);
+}
+
+/* Past a leading The, A or An */
+static const char *past_article(const char *s)
+{
+	if (!strncasecmp(s, "the ", 4)) return s + 4;
+	if (!strncasecmp(s, "an ", 3)) return s + 3;
+	if (!strncasecmp(s, "a ", 2)) return s + 2;
+	return s;
+}
+
+static bool is_gap(char c)
+{
+	return c == ' ' || c == '-' || c == '_' || c == '.' || c == ':' || c == ',';
+}
+
+const char *ml_drop_title(const char *name, const char *title, char *out, size_t n)
+{
+	const char *a = past_article(name), *b = past_article(title);
+	size_t k = strlen(b);
+
+	if (!k || strncasecmp(a, b, k)) return name;
+	a += k;
+	/* "The Hobbitses" is not "The Hobbit" and more */
+	if (*a && !is_gap(*a)) return name;
+	while (is_gap(*a)) a++;
+	if (!*a) return name;
+	snprintf(out, n, "%s", a);
+	return out;
+}
+
 bool ml_tidy_folder(const char *name, const char *artist, char *out, size_t n)
 {
 	char s[128];
@@ -589,31 +749,40 @@ ml_order ml_order_index(const char *name)
  * the artist one - the scan reads artists in order, so of two albums with the
  * same title the one whose artist comes first has the lower number. It is also
  * what keeps the order a function of the folder rather than of qsort. */
-typedef struct { const char *album; int al; } shelf_key;
+typedef struct { const char *key, *then; int al; } shelf_key;
 
-static int by_album(const void *a, const void *b)
+/* By key, an empty one last, then by `then`, then in the scan's order */
+static int by_key(const void *a, const void *b)
 {
 	const shelf_key *x = a, *y = b;
-	int c = strcasecmp(x->album, y->album);
+	int c;
 
-	return c ? c : x->al - y->al;
+	if (!x->key[0] != !y->key[0]) return !x->key[0] ? 1 : -1;
+	if ((c = strcasecmp(x->key, y->key))) return c;
+	if (x->then && y->then && (c = strcasecmp(x->then, y->then))) return c;
+	return x->al - y->al;
 }
 
-int ml_shelf_order(const ml_lib *l, ml_order by, bool books, int *out)
+int ml_shelf_order(const ml_lib *l, ml_order by, bool books, const ml_book_names *names,
+                   int *out)
 {
 	shelf_key *k;
 	int i, n = 0;
+	bool named = books && names;
 
 	for (i = 0; i < l->nalbums; i++)                  /* the scan's, by artist */
 		if (l->albums[i].book == books) out[n++] = i;
-	if (by != ML_BY_ALBUM || n < 2) return n;
+	if ((by != ML_BY_ALBUM && !named) || n < 2) return n;
 	k = malloc(sizeof *k * (size_t)n);
 	if (!k) return n;
 	for (i = 0; i < n; i++) {
-		k[i].album = l->albums[out[i]].name;
-		k[i].al    = out[i];
+		const ml_book_names *b = named ? &names[out[i]] : NULL;
+
+		k[i].key  = !b ? l->albums[out[i]].name : by == ML_BY_ALBUM ? b->title : b->sort;
+		k[i].then = b ? b->title : NULL;
+		k[i].al   = out[i];
 	}
-	qsort(k, (size_t)n, sizeof *k, by_album);
+	qsort(k, (size_t)n, sizeof *k, by_key);
 	for (i = 0; i < n; i++) out[i] = k[i].al;
 	free(k);
 	return n;

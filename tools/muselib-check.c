@@ -256,6 +256,142 @@ static void shared_names(void)
 	}
 }
 
+/* One book's names, from its folders and its first file's tags (#103) */
+static void book_case(const char *what, const char *folder, const char *author_folder,
+                      const char *title, const char *artist, const char *album,
+                      const char *album_artist, int files,
+                      const char *want_author, const char *want_title, const char *want_sort)
+{
+	file_tags t;
+	ml_book_names b;
+
+	memset(&t, 0, sizeof t);
+	if (title) snprintf(t.title, sizeof t.title, "%s", title);
+	if (artist) snprintf(t.artist, sizeof t.artist, "%s", artist);
+	if (album) snprintf(t.album, sizeof t.album, "%s", album);
+	if (album_artist) snprintf(t.album_artist, sizeof t.album_artist, "%s", album_artist);
+	ml_book_name(folder, author_folder, (title || artist || album || album_artist) ? &t : NULL,
+	             files, &b);
+	CHECK(!strcmp(b.author, want_author), "%s: author \"%s\", wanted \"%s\"", what, b.author, want_author);
+	CHECK(!strcmp(b.title, want_title), "%s: title \"%s\", wanted \"%s\"", what, b.title, want_title);
+	CHECK(!strcmp(b.sort, want_sort), "%s: sorts as \"%s\", wanted \"%s\"", what, b.sort, want_sort);
+}
+
+static void drop_case(const char *name, const char *title, const char *want)
+{
+	char out[128];
+	const char *got = ml_drop_title(name, title, out, sizeof out);
+
+	CHECK(!strcmp(got, want), "\"%s\" under \"%s\" shows \"%s\", wanted \"%s\"", name, title, got, want);
+}
+
+/* #103: the names of real books - Eric's three, as their folders and tags are
+ * - then each way the rule can go */
+static void book_names(void)
+{
+	printf("a book's author and title\n");
+	book_case("the Hobbit, by its tags", "JRR Tolkien - The Hobbit", NULL,
+	          "The Hobbit 01-01", "JRR Tolkein", "The Hobbit", NULL, 218,
+	          "JRR Tolkein", "The Hobbit", "JRR Tolkein");
+	book_case("the Hydrogen Sonata, a series in brackets", "Banks, Iain M - Culture 10 - The Hydrogen Sonata", NULL,
+	          "Rip as One", "Banks, Iain M", "The Hydrogen Sonata (Culture book 10)", NULL, 14,
+	          "Iain M. Banks", "The Hydrogen Sonata", "Banks, Iain M");
+	book_case("Dungeon Crawler Carl, a series after a colon",
+	          "Dungeon Crawler Carl, Book 3, The Dungeon Anarchists Cookbook - Matt Dinniman", NULL,
+	          "The Dungeon Anarchist's Cookbook: Dungeon Crawler Carl, Book 3", "Matt Dinniman",
+	          "The Dungeon Anarchist's Cookbook: Dungeon Crawler Carl, Book 3", NULL, 1,
+	          "Matt Dinniman", "The Dungeon Anarchist's Cookbook", "Matt Dinniman");
+	book_case("filed under its author: the folder over the tag", "The Hobbit", "JRR Tolkien",
+	          "The Hobbit 01-01", "JRR Tolkein", "The Hobbit", NULL, 218,
+	          "JRR Tolkien", "The Hobbit", "JRR Tolkien");
+	book_case("the album artist before the artist (a narrator)", "Harry Potter 1", NULL,
+	          NULL, "Stephen Fry", "Harry Potter and the Philosopher's Stone", "J.K. Rowling", 17,
+	          "J.K. Rowling", "Harry Potter and the Philosopher's Stone", "J.K. Rowling");
+	book_case("no tags: author - title", "Ursula K Le Guin - A Wizard of Earthsea", NULL,
+	          NULL, NULL, NULL, NULL, 9,
+	          "Ursula K Le Guin", "A Wizard of Earthsea", "Ursula K Le Guin");
+	book_case("no tags: author - series - title", "Banks, Iain M - Culture 10 - The Hydrogen Sonata", NULL,
+	          NULL, NULL, NULL, NULL, 14,
+	          "Iain M. Banks", "The Hydrogen Sonata", "Banks, Iain M");
+	book_case("no tags and no author", "Beowulf", NULL,
+	          NULL, NULL, NULL, NULL, 3,
+	          "", "Beowulf", "");
+	book_case("a lone file named by its title tag", "dune-rip", NULL,
+	          "Dune", "Frank Herbert", NULL, NULL, 1,
+	          "Frank Herbert", "Dune", "Frank Herbert");
+	book_case("many files' title tags are not the book's", "Banks, Iain M - Culture 10 - The Hydrogen Sonata", NULL,
+	          "Rip as One", "Banks, Iain M", NULL, NULL, 14,
+	          "Iain M. Banks", "The Hydrogen Sonata", "Banks, Iain M");
+	book_case("a subtitle stays", "Yuval Noah Harari - Sapiens", NULL,
+	          NULL, "Yuval Noah Harari", "Sapiens: A Brief History of Humankind", NULL, 30,
+	          "Yuval Noah Harari", "Sapiens: A Brief History of Humankind", "Yuval Noah Harari");
+	book_case("an edition in brackets goes", "Andy Weir - The Martian", NULL,
+	          NULL, "Andy Weir", "The Martian (Unabridged)", NULL, 12,
+	          "Andy Weir", "The Martian", "Andy Weir");
+	book_case("and in square ones", "Andy Weir - Project Hail Mary", NULL,
+	          NULL, "Andy Weir", "Project Hail Mary [Unabridged]", NULL, 12,
+	          "Andy Weir", "Project Hail Mary", "Andy Weir");
+	book_case("a series by volume after a colon", "Brian K Vaughan - Saga", NULL,
+	          NULL, "Brian K. Vaughan", "Saga: Vol. 2", NULL, 4,
+	          "Brian K. Vaughan", "Saga", "Brian K. Vaughan");
+	book_case("a series by number after a colon", "James S A Corey - Leviathan Wakes", NULL,
+	          NULL, "James S. A. Corey", "Leviathan Wakes: The Expanse #1", NULL, 20,
+	          "James S. A. Corey", "Leviathan Wakes", "James S. A. Corey");
+	book_case("a title all in brackets is kept", "Unknown - (untitled)", NULL,
+	          NULL, NULL, "(untitled)", NULL, 2,
+	          "Unknown", "(untitled)", "Unknown");
+	book_case("spaces round a tag come off", "x", NULL,
+	          NULL, "  Matt Dinniman ", "  Carl's Doomsday Scenario ", NULL, 1,
+	          "Matt Dinniman", "Carl's Doomsday Scenario", "Matt Dinniman");
+	/* The rule's one known failure, kept here so a change to it is seen: a
+	 * folder named title first, with no tags to say otherwise, reads
+	 * backwards. Tags, or an author folder, put it right. */
+	book_case("known: no tags, the author last in the folder's name",
+	          "Dungeon Crawler Carl, Book 3, The Dungeon Anarchists Cookbook - Matt Dinniman", NULL,
+	          NULL, NULL, NULL, NULL, 1,
+	          "Dungeon Crawler Carl, Book 3, The Dungeon Anarchists Cookbook", "Matt Dinniman",
+	          "Dungeon Crawler Carl, Book 3, The Dungeon Anarchists Cookbook");
+
+	printf("\"Last, First\" turned round\n");
+	book_case("surname, names, an initial", "x", NULL, NULL, "Banks, Iain M", "B", NULL, 2,
+	          "Iain M. Banks", "B", "Banks, Iain M");
+	book_case("an initial already dotted", "x", NULL, NULL, "Banks, Iain M.", "B", NULL, 2,
+	          "Iain M. Banks", "B", "Banks, Iain M.");
+	book_case("a surname with a particle", "x", NULL, NULL, "Le Guin, Ursula K", "B", NULL, 2,
+	          "Ursula K. Le Guin", "B", "Le Guin, Ursula K");
+	book_case("van, two initials", "x", NULL, NULL, "van Vogt, A E", "B", NULL, 2,
+	          "A. E. van Vogt", "B", "van Vogt, A E");
+	book_case("dotted initials run together", "x", NULL, NULL, "Tolkien, J.R.R.", "B", NULL, 2,
+	          "J.R.R. Tolkien", "B", "Tolkien, J.R.R.");
+	book_case("one name after the comma", "x", NULL, NULL, "Dumas, Alexandre", "B", NULL, 2,
+	          "Alexandre Dumas", "B", "Dumas, Alexandre");
+	book_case("two authors stay as written", "x", NULL, NULL, "Neil Gaiman, Terry Pratchett", "B", NULL, 2,
+	          "Neil Gaiman, Terry Pratchett", "B", "Neil Gaiman, Terry Pratchett");
+	book_case("three authors stay", "x", NULL, NULL, "Stephen King, Owen King, Peter Straub", "B", NULL, 2,
+	          "Stephen King, Owen King, Peter Straub", "B", "Stephen King, Owen King, Peter Straub");
+	book_case("two words before the comma, not a particle", "x", NULL, NULL, "Martin Jr., George", "B", NULL, 2,
+	          "Martin Jr., George", "B", "Martin Jr., George");
+	book_case("an ampersand stays", "x", NULL, NULL, "Pratchett, Terry & Gaiman, Neil", "B", NULL, 2,
+	          "Pratchett, Terry & Gaiman, Neil", "B", "Pratchett, Terry & Gaiman, Neil");
+	book_case("more than three names after the comma stay", "x", NULL, NULL, "Smith, A B C D", "B", NULL, 2,
+	          "Smith, A B C D", "B", "Smith, A B C D");
+	book_case("an author folder is turned round too", "The Hydrogen Sonata", "Banks, Iain M",
+	          NULL, NULL, NULL, NULL, 14,
+	          "Iain M. Banks", "The Hydrogen Sonata", "Banks, Iain M");
+
+	printf("a file's name under its book's title\n");
+	drop_case("The Hobbit 01-03", "The Hobbit", "01-03");
+	drop_case("Hydrogen Sonata disc 03", "The Hydrogen Sonata", "disc 03");
+	drop_case("Beowulf 03", "Beowulf", "03");
+	drop_case("THE HOBBIT - 02", "The Hobbit", "02");
+	drop_case("A Wizard of Earthsea 1", "Wizard of Earthsea", "1");
+	drop_case("Dune: Part 2", "Dune", "Part 2");
+	drop_case("Part One - Dune", "Dune", "Part One - Dune");
+	drop_case("The Hobbitses 03", "The Hobbit", "The Hobbitses 03");
+	drop_case("The Hobbit", "The Hobbit", "The Hobbit");
+	drop_case("Chapter 1", "", "Chapter 1");
+}
+
 static void scan(void)
 {
 	ml_lib l;
@@ -376,18 +512,18 @@ static void orders(void)
 	CHECK(ml_scan(sub, &l) && l.nalbums == 5, "five albums: %d", l.nalbums);
 	if (l.nalbums != 5) { ml_free(&l); return; }
 
-	CHECK(ml_shelf_order(&l, ML_BY_ARTIST, false, out) == 5, "every album is music");
+	CHECK(ml_shelf_order(&l, ML_BY_ARTIST, false, NULL, out) == 5, "every album is music");
 	for (k = 0; k < 5; k++)
 		CHECK(out[k] == k, "by artist is the scan's order: card %d is album %d", k, out[k]);
 
-	ml_shelf_order(&l, ML_BY_ALBUM, false, out);
+	ml_shelf_order(&l, ML_BY_ALBUM, false, NULL, out);
 	for (k = 0; k < 5; k++)
 		CHECK(!strcmp(l.albums[out[k]].name, want[k]),
 		      "by album, card %d: want %s, got %s", k, want[k], l.albums[out[k]].name);
 	CHECK(!strncmp(l.tracks[l.albums[out[1]].first].path, "Blur/", 5) &&
 	      !strncmp(l.tracks[l.albums[out[2]].first].path, "Queen/", 6),
 	      "two of one title go in their artists' order");
-	CHECK(ml_shelf_order(&l, ML_BY_ALBUM, true, out) == 0, "and none is a book");
+	CHECK(ml_shelf_order(&l, ML_BY_ALBUM, true, NULL, out) == 0, "and none is a book");
 	ml_free(&l);
 }
 
@@ -435,10 +571,29 @@ static void card(void)
 	      "paths are relative to the card: %s", l.tracks[l.albums[hs].first].path);
 	CHECK(ml_album_of(&l, "Audiobooks/Dungeon Crawler Carl 3/Book 3.m4b") == dcc,
 	      "which book a file is in");
-	n = ml_shelf_order(&l, ML_BY_ARTIST, true, out);
+	n = ml_shelf_order(&l, ML_BY_ARTIST, true, NULL, out);
 	CHECK(n == 2 && out[0] == hs && out[1] == dcc,
 	      "the book shelf is the books alone, by author: %d", n);
-	CHECK(ml_shelf_order(&l, ML_BY_ARTIST, false, out) == 1, "the music shelf the album alone");
+	CHECK(ml_shelf_order(&l, ML_BY_ARTIST, false, NULL, out) == 1, "the music shelf the album alone");
+
+	printf("books in order by their names\n");
+	{
+		ml_book_names names[8];
+
+		memset(names, 0, sizeof names);
+		ml_book_name("The Hydrogen Sonata", "Banks", NULL, 2, &names[hs]);
+		ml_book_name("Dungeon Crawler Carl 3", NULL, NULL, 1, &names[dcc]);
+		n = ml_shelf_order(&l, ML_BY_ARTIST, true, names, out);
+		CHECK(n == 2 && out[0] == hs && out[1] == dcc,
+		      "by author, a book with none after the rest: %d, %d", out[0], out[1]);
+		n = ml_shelf_order(&l, ML_BY_ALBUM, true, names, out);
+		CHECK(n == 2 && out[0] == dcc && out[1] == hs, "by title: %d, %d", out[0], out[1]);
+		snprintf(names[dcc].sort, sizeof names[dcc].sort, "Adams, Douglas");
+		snprintf(names[hs].sort, sizeof names[hs].sort, "Zola, Emile");
+		n = ml_shelf_order(&l, ML_BY_ARTIST, true, names, out);
+		CHECK(n == 2 && out[0] == dcc && out[1] == hs,
+		      "by the sort, not the folders' order: %d, %d", out[0], out[1]);
+	}
 
 	ml_cover_base(c, &l, dcc, img, sizeof img);
 	snprintf(want, sizeof want, "%s/Audiobooks/.media/Dungeon Crawler Carl 3", c);
@@ -485,6 +640,7 @@ int main(void)
 	printf("muselib: the Music and Audiobooks folders\n");
 	names();
 	shared_names();
+	book_names();
 	scan();
 	orders();
 	card();

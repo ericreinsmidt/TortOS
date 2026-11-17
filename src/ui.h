@@ -228,6 +228,10 @@ SDL_Texture *ui_make_card(SDL_Renderer *r, const char *title, unsigned rgb,
 /* The same, square and square-cornered, for an album with no cover. */
 SDL_Texture *ui_make_cover(SDL_Renderer *r, const char *title, unsigned rgb,
                            int *w, int *h);
+/* A book's cover card: its author, smaller, over its title (#103). Without
+ * an author it is ui_make_cover. */
+SDL_Texture *ui_make_book_cover(SDL_Renderer *r, const char *author, const char *title,
+                                unsigned rgb, int *w, int *h);
 
 /* The same cards as surfaces, for the loader's workers (src/texload.c) to draw
  * off the main thread. Each worker draws with fonts of its own, opened after

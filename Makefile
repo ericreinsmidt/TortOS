@@ -19,7 +19,7 @@ all: check
 CHECKS = check-cheevos check-hare check-httpd check-idle check-rahash \
          check-raset check-xfer check-menus check-artscrape check-artrun check-audioout \
          check-db check-stats check-sort check-bt check-ss \
-         check-muselib check-musequeue check-museart check-controls check-logpack \
+         check-muselib check-tags check-musequeue check-museart check-controls check-logpack \
          check-clock check-update check-release
 
 check:
@@ -344,10 +344,18 @@ build-native/bt-check: tools/bt-check.c src/bt.c src/bt.h src/bt_menu.c src/bt_m
 
 # Muse's view of the Music folder: the two shapes it reads, the litter a Mac
 # leaves beside every track, and where an album's cover is kept.
+check-tags: build-native/tags-check
+	@./build-native/tags-check
+
+build-native/tags-check: tools/tags-check.c src/tags.c src/tags.h FORCE
+	@mkdir -p build-native
+	$(CC) -std=gnu11 -Wall -Wextra -D_GNU_SOURCE -O1 -g \
+	      -o $@ tools/tags-check.c src/tags.c
+
 check-muselib: build-native/muselib-check
 	@./build-native/muselib-check
 
-build-native/muselib-check: tools/muselib-check.c src/muselib.c src/muselib.h FORCE
+build-native/muselib-check: tools/muselib-check.c src/muselib.c src/muselib.h src/tags.h FORCE
 	@mkdir -p build-native
 	$(CC) -std=gnu11 -Wall -Wextra -D_GNU_SOURCE -O1 -g \
 	      -o $@ tools/muselib-check.c src/muselib.c
