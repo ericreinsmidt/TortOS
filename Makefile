@@ -19,7 +19,7 @@ all: check
 CHECKS = check-cheevos check-hare check-httpd check-idle check-rahash \
          check-raset check-xfer check-menus check-artscrape check-artrun check-audioout \
          check-db check-stats check-sort check-bt check-ss \
-         check-muselib check-tags check-musequeue check-museart check-controls check-logpack \
+         check-muselib check-tags check-epub check-musequeue check-museart check-controls check-logpack \
          check-clock check-update check-release
 
 check:
@@ -351,6 +351,16 @@ build-native/tags-check: tools/tags-check.c src/tags.c src/tags.h FORCE
 	@mkdir -p build-native
 	$(CC) -std=gnu11 -Wall -Wextra -D_GNU_SOURCE -O1 -g \
 	      -o $@ tools/tags-check.c src/tags.c
+
+# Lore's read-along books (#102): an EPUB 3's chapters, its overlays' timings
+# and its words, from books built here. EPUB=path also reads a real one.
+check-epub: build-native/epub-check
+	@./build-native/epub-check $(EPUB)
+
+build-native/epub-check: tools/epub-check.c src/epub.c src/epub.h FORCE
+	@mkdir -p build-native
+	$(CC) -std=gnu11 -Wall -Wextra -D_GNU_SOURCE -O1 -g \
+	      -o $@ tools/epub-check.c src/epub.c -lz
 
 check-muselib: build-native/muselib-check
 	@./build-native/muselib-check
