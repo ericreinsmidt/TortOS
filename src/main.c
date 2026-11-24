@@ -13891,8 +13891,12 @@ int main(int argc, char *argv[])
 		/* Unlocks sent in the background: apply what the account answered. */
 		ra_flush_poll();
 
-		/* The release feed, asked in the background, and the toast */
-		upbg_poll(&a);
+		/* The release feed, asked in the background, and the toast. Not
+		 * before the first frame: its first pass asks for the Wi-Fi state,
+		 * which starts wpa_cli from this process, and on the Brick that
+		 * held the first frame back 116 ms at every boot, Wi-Fi on or off
+		 * (measured 2026-11-24, twelve restarts each way). */
+		if (last_render) upbg_poll(&a);
 
 		/* What Muse said since the last pass - including END, which is how
 		 * the next track of an album starts while nobody is on its screen -
