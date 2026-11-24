@@ -606,7 +606,7 @@ static void add_album(ml_lib *l, int *acap, int *tcap, bool book, bool read_alon
 }
 
 /* A read-along book (#102): the first of a book's folder's EPUBs, by name,
- * that opens and has media overlays and audio. Its audio files into `parts`,
+ * that opens and has media overlays and audio, stored. Its audio files into `parts`,
  * as "<the EPUB>/<the file inside it>" in name order. Storyteller names the
  * files it writes in the order they play ("00001-00001.mp4", "00001-00002.mp4",
  * then "00002-00001.mp4" for the audiobook's second file), so name order is
@@ -626,6 +626,15 @@ static bool read_along_parts(const char *dir, const names *epubs, names *parts)
 		if (!(e = epub_open(path))) continue;
 		if (!epub_book_read(e, &b)) { epub_close(e); continue; }
 		for (k = 0; k < b.nchapters && !timed; k++) timed = b.chapters[k].overlay[0] != '\0';
+		/* And its audio stored as it is, which Muse plays where it sits in
+		 * the EPUB. One that packs any of it is not a book here: nothing
+		 * unpacks it (Eric, 2026-11-24), and half a book is none. */
+		for (k = 0; timed && k < b.naudio; k++) {
+			long long at, size;
+			bool stored;
+
+			if (!epub_where(e, b.audio[k], &at, &size, &stored) || !stored) timed = false;
+		}
 		for (k = 0; timed && k < b.naudio; k++)
 			if (snprintf(part, sizeof part, "%s/%s", epubs->v[i], b.audio[k]) < (int)sizeof part)
 				names_add(parts, part);

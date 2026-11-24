@@ -64,13 +64,14 @@ $(BUILD)/tortos.elf: $(SRC) $(CREDS) $(NOTES) $(wildcard src/*.h)
 
 # Muse, the audio player's engine: a second binary, not part of tortos.elf -
 # SRC above is src/*.c, which does not descend into src/muse/. Linked against
-# the FFmpeg and ALSA in SYSROOT.
-MUSE_SRC := $(wildcard src/muse/*.c)
-$(BUILD)/muse: $(MUSE_SRC) $(wildcard src/muse/*.h)
+# the FFmpeg and ALSA in SYSROOT. And the launcher's EPUB reader, with zlib:
+# a read-along book's audio is played where it sits in its EPUB (#102).
+MUSE_SRC := $(wildcard src/muse/*.c) src/epub.c
+$(BUILD)/muse: $(MUSE_SRC) $(wildcard src/muse/*.h) src/epub.h
 	mkdir -p $(BUILD)
 	$(CC) -O2 -mcpu=cortex-a53 -Wall -Wextra -Wno-unused-parameter -std=gnu11 \
 	      -D_GNU_SOURCE -I$(SYSROOT)/usr/include $(LDFLAGS) -o $@ $(MUSE_SRC) \
-	      -lavformat -lavcodec -lavfilter -lswresample -lavutil -lasound -lpthread
+	      -lavformat -lavcodec -lavfilter -lswresample -lavutil -lasound -lpthread -lz
 
 # The updater (tools/tortos-update/, TortOS#69): one static program, as it runs
 # after the root it was started from is gone and no library is left to load.

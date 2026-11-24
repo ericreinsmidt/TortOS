@@ -644,6 +644,10 @@ static void put_le(FILE *f, unsigned long v, int bytes)
 	while (bytes--) { fputc((int)(v & 255), f); v >>= 8; }
 }
 
+/* The next epub_at marks its audio as deflated (method 8), as an EPUB that
+ * packs its audio would: the scan reads only that it is, never the bytes */
+static bool audio_packed;
+
 static void epub_at(const char *rel, const char *const *audio, int naudio, bool timed)
 {
 	static const char *container =
@@ -685,8 +689,10 @@ static void epub_at(const char *rel, const char *const *audio, int naudio, bool 
 	for (i = 0; i < n; i++) {
 		size_t len = strlen(data[i]), nl = strlen(names[i]);
 
+		unsigned long method = audio_packed && !strncmp(names[i], "OEBPS/Audio/", 12) ? 8 : 0;
+
 		at[i] = (unsigned long)ftell(f);
-		put_le(f, 0x04034b50, 4); put_le(f, 20, 2); put_le(f, 0, 2); put_le(f, 0, 2);
+		put_le(f, 0x04034b50, 4); put_le(f, 20, 2); put_le(f, 0, 2); put_le(f, method, 2);
 		put_le(f, 0, 4); put_le(f, crc32(0, (const unsigned char *)data[i], (uInt)len), 4);
 		put_le(f, len, 4); put_le(f, len, 4); put_le(f, nl, 2); put_le(f, 0, 2);
 		fwrite(names[i], 1, nl, f);
@@ -698,8 +704,10 @@ static void epub_at(const char *rel, const char *const *audio, int naudio, bool 
 		for (i = 0; i < n; i++) {
 			size_t len = strlen(data[i]), nl = strlen(names[i]);
 
+			unsigned long method = audio_packed && !strncmp(names[i], "OEBPS/Audio/", 12) ? 8 : 0;
+
 			put_le(f, 0x02014b50, 4); put_le(f, 20, 2); put_le(f, 20, 2); put_le(f, 0, 2);
-			put_le(f, 0, 2); put_le(f, 0, 4);
+			put_le(f, method, 2); put_le(f, 0, 4);
 			put_le(f, crc32(0, (const unsigned char *)data[i], (uInt)len), 4);
 			put_le(f, len, 4); put_le(f, len, 4); put_le(f, nl, 2);
 			put_le(f, 0, 2); put_le(f, 0, 2); put_le(f, 0, 2); put_le(f, 0, 2);
@@ -712,6 +720,7 @@ static void epub_at(const char *rel, const char *const *audio, int naudio, bool 
 		put_le(f, end - cd, 4); put_le(f, cd, 4); put_le(f, 0, 2);
 	}
 	fclose(f);
+	audio_packed = false;
 }
 
 static const char *track_path(const ml_lib *l, int al, int i)
@@ -758,6 +767,9 @@ static void read_along(void)
 	epub_at("ra/Audiobooks/Untimed/Untimed.epub", one, 1, false);
 	dir("ra/Audiobooks/No Audio");
 	epub_at("ra/Audiobooks/No Audio/No Audio.epub", NULL, 0, true);
+	dir("ra/Audiobooks/Packed");                                 /* its audio deflated */
+	audio_packed = true;
+	epub_at("ra/Audiobooks/Packed/Packed.epub", storyteller, 3, true);
 	dir("ra/Audiobooks/Broken");
 	touch("ra/Audiobooks/Broken/Broken.epub");                   /* empty: no zip */
 	dir("ra/Audiobooks/Broken Beside");
@@ -780,12 +792,14 @@ static void read_along(void)
 	odd   = ml_album_of(&l, "Audiobooks/Odd.epub/01 Odd.mp3");  /* shown "Odd epub" */
 	CHECK(ml_count(&l, false) == 0, "an EPUB in Music is no album: %d", ml_count(&l, false));
 	CHECK(ml_count(&l, true) == 7,
-	      "seven books, none for an untimed EPUB alone, one with no audio, a damaged one, or one "
-	      "straight in Audiobooks: %d", ml_count(&l, true));
+	      "seven books, none for an untimed EPUB alone, one with no audio, one with its audio "
+	      "packed, a damaged one, or one straight in Audiobooks: %d", ml_count(&l, true));
 	CHECK(ml_album_of(&l, "Audiobooks/Loose.epub/OEBPS/Audio/00001-00001.mp4") == -1,
 	      "a read-along EPUB needs a folder of its own, as a book's audio does");
 	CHECK(album_named(&l, "Untimed") < 0 && album_named(&l, "No Audio") < 0 &&
 	      album_named(&l, "Broken") < 0, "those three are not on the shelf");
+	CHECK(album_named(&l, "Packed") < 0,
+	      "nor one whose audio is packed in its EPUB, which nothing here unpacks");
 	CHECK(ra >= 0 && au >= 0 && both >= 0 && plain >= 0 && two >= 0 && odd >= 0,
 	      "the books are named by folder: %d %d %d %d %d %d", ra, au, both, plain, two, odd);
 	if (ra < 0 || au < 0 || both < 0 || plain < 0 || two < 0 || odd < 0) { ml_free(&l); return; }

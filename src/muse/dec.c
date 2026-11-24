@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include <libavcodec/avcodec.h>
 #include <libavfilter/avfilter.h>
@@ -12,6 +13,9 @@
 #include <libavfilter/buffersrc.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
+#include <libavutil/dict.h>
+
+#include "../epub.h"
 
 /* The resampler, and the only part of this chain anyone would hear go wrong.
  *
@@ -94,6 +98,58 @@ done:
 	return ok;
 }
 
+/* A read-along book's audio (#102) is a file inside its EPUB, and its path
+ * runs through it: "/.../Book/Book.epub/OEBPS/Audio/00001-00001.mp4", the
+ * .epub a file on the card, the rest the part's name in it. Such a part is
+ * played where it sits: FFmpeg's subfile protocol reads a stretch of a file
+ * as if it were one, seeking included, and the EPUB says where the stretch
+ * is. Only a part stored as it is, which is how Storyteller writes audio; one
+ * that is packed is no file to seek in, and is refused.
+ *
+ * 1 with `fmt` open, 0 when `path` is not such a path (a file of its own, or
+ * a folder that happens to be named like an EPUB), -1 with `err` when it is
+ * and cannot be played. */
+static int open_in_epub(AVFormatContext **fmt, const char *path, char *err, size_t errn)
+{
+	const char *p = path;
+	char book[1024], url[1040], n[32];
+	AVDictionary *opts = NULL;
+	long long at, size;
+	struct stat st;
+	bool stored;
+	epub *e;
+	int r;
+
+	for (;;) {
+		const char *hit = strstr(p, ".epub/");
+
+		if (!hit) return 0;
+		p = hit + 5;                        /* the '/' after ".epub" */
+		if ((size_t)(p - path) >= sizeof book) return 0;
+		memcpy(book, path, (size_t)(p - path));
+		book[p - path] = '\0';
+		if (!stat(book, &st) && S_ISREG(st.st_mode)) break;
+	}
+	if (!(e = epub_open(book))) {
+		snprintf(err, errn, "cannot read the book's EPUB");
+		return -1;
+	}
+	r = epub_where(e, p + 1, &at, &size, &stored);
+	epub_close(e);
+	if (!r) { snprintf(err, errn, "the book's EPUB has no such audio"); return -1; }
+	if (!stored) { snprintf(err, errn, "the audio is packed inside the book's EPUB"); return -1; }
+
+	snprintf(n, sizeof n, "%lld", at);
+	av_dict_set(&opts, "start", n, 0);
+	snprintf(n, sizeof n, "%lld", at + size);
+	av_dict_set(&opts, "end", n, 0);
+	snprintf(url, sizeof url, "subfile:%s", book);
+	r = avformat_open_input(fmt, url, NULL, &opts);
+	av_dict_free(&opts);
+	if (r < 0) { snprintf(err, errn, "cannot open the audio in the book's EPUB"); return -1; }
+	return 1;
+}
+
 dec *dec_open(const char *path, double at, double speed, char *err, size_t errn)
 {
 	dec *d = calloc(1, sizeof *d);
@@ -103,9 +159,14 @@ dec *dec_open(const char *path, double at, double speed, char *err, size_t errn)
 	d->speed = speed > 0.1 ? speed : 1.0;
 	d->at = at > 0 ? at : 0;
 
-	if (avformat_open_input(&d->fmt, path, NULL, NULL) < 0) {
-		snprintf(err, errn, "cannot open the file");
-		goto fail;
+	switch (open_in_epub(&d->fmt, path, err, errn)) {
+	case 1: break;
+	case -1: goto fail;
+	default:
+		if (avformat_open_input(&d->fmt, path, NULL, NULL) < 0) {
+			snprintf(err, errn, "cannot open the file");
+			goto fail;
+		}
 	}
 	if (avformat_find_stream_info(d->fmt, NULL) < 0) {
 		snprintf(err, errn, "cannot read the file's streams");
