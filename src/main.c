@@ -10274,7 +10274,8 @@ static muse_exit lore_read_screen(app *a)
 		plat_input_poll(&a->in);
 		if (a->in.quit_requested) { a->running = false; how = MUSE_CLOSE; break; }
 		if (a->in.pressed[IN_POWER] || idle_due(a)) { muse_power(a); how = MUSE_CLOSE; break; }
-		if (a->in.pressed[IN_BACK]) break;
+		/* X opened the words, so X puts them away too. The row names only B. */
+		if (a->in.pressed[IN_BACK] || a->in.pressed[IN_X]) break;
 		if (muse_kind_button(a)) { how = MUSE_CLOSE; break; }
 		if (a->in.pressed[IN_MENU]) {
 			how = muse_menu(a);
