@@ -466,6 +466,19 @@ title. An author tagged "Banks, Iain M" shows as Iain M. Banks and sorts under
 B. In a book's files and on its Now Playing, the title comes off the front of a
 file's name, so "The Hobbit 01-03" is "01-03".
 
+**A read-along book** is an EPUB 3 with its narration inside and a media
+overlay, the timing that ties each sentence or word to its place in the audio.
+Its one `.epub` file goes in a folder in `Audiobooks/` and is a book like any
+other: its name, author and cover come from the EPUB, it plays where it sits
+without being unpacked, and it keeps its place. On its Now Playing, **X** opens
+the text of the chapter being read, with the words being spoken bright and the
+rest dim, turning the page as the reading goes on, at any speed. There, L1 and
+R1 move by sentence, and past a chapter's first or last one into the chapter or
+file before or after; Left and Right seek; A pauses; B, or X again, goes back
+to Now Playing. A part of the book with no text, such as a spoken introduction,
+says "No text for this part". An EPUB with no narration is left off the shelf,
+and so is one whose audio is compressed inside it.
+
 **Tidy names** puts the names the shelf shows on the card itself. It is a
 button on Down To The Wire's and Over The Hare's page, in any folder inside
 `Music/` or `Audiobooks/`. Dots and underscores between words become spaces,
