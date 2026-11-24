@@ -76,6 +76,10 @@ typedef enum {
 /* The font for a role. One size: the Text Size setting is gone, and src/ui.c
  * says why. */
 TTF_Font *ui_font(ui_font_role role);
+/* The font a book's words are read in on Lore's reading screen (#102), bigger
+ * than any role's: a page of it is read at arm's length for an hour. Opened
+ * the first time it is asked for. NULL if it cannot be. */
+TTF_Font *ui_font_reading(void);
 /* Baseline-to-baseline distance for a role, the unit menu rows are laid out in. */
 int ui_font_line(ui_font_role role);
 

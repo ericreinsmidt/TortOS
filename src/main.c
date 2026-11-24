@@ -44,6 +44,7 @@
 #include "museart.h"
 #include "muselib.h"
 #include "epub.h"
+#include "readpage.h"
 #include "ss.h"
 #include "ssrun.h"
 #include "sys_menu.h"
@@ -9699,7 +9700,15 @@ static unsigned np_draw(app *a, const mu_now *mn, const char *next)
 		        UI_TEXT_DIM, &wait);
 	}
 
-	ui_text(r, fs, musec_is_book()
+	/* A book with its text shows X, and has no room left to say that left
+	 * and right seek, which they still do: a fifth hint ran edge to edge. */
+	ui_text(r, fs, book >= 0 && g_muse.albums[book].read_along
+	        ? (musec_chapters() > 1
+	           ? (state ? "A: play    X: text    L1/R1: chapter    Y: speed"
+	                    : "A: pause    X: text    L1/R1: chapter    Y: speed")
+	           : (state ? "A: play    X: text    L1/R1: file    Y: speed"
+	                    : "A: pause    X: text    L1/R1: file    Y: speed"))
+	        : musec_is_book()
 	        ? (musec_chapters() > 1
 	           ? (state ? "A: play    L1/R1: chapter    Left/Right: seek    Y: speed"
 	                    : "A: pause    L1/R1: chapter    Left/Right: seek    Y: speed")
@@ -9834,6 +9843,536 @@ static muse_exit muse_menu(app *a)
 	return g_muse_gen != gen ? MUSE_REBUILT : MUSE_BACK;
 }
 
+/* ---- Lore: a read-along book's words (#102) -------------------------------
+ *
+ * X on a book's Now Playing, when the book has its text: the chapter being
+ * read, a page at a time, the words the voice is on bright and the rest dim.
+ * The page turns by itself. The book plays on underneath exactly as it does
+ * behind Now Playing; this only watches where it has got to. */
+#define RD_X   72
+#define RD_W   (TORTOS_SCREEN_W - 2 * RD_X)
+#define RD_TOP 92
+#define RD_BOT (TORTOS_SCREEN_H - 150)
+#define RD_PAGE_LINES 24
+
+/* A run of one chapter's pieces read from one audio file, which is how the
+ * chapter being read is found from the file playing and the place in it */
+typedef struct { int chapter; char audio[256]; double from, to; } rd_span;
+
+static struct {
+	epub      *e;
+	epub_book  book;
+	rd_span   *spans;
+	int        nspans;
+	/* the chapter laid out, -1 for none, and one that could not be, so it
+	 * is tried once and not at every pass */
+	int        chapter, unreadable;
+	epub_pair *pairs;
+	int        npairs;
+	epub_text  text;
+	rp_pages   pages;
+	bool      *starts;            /* the pieces that open a sentence */
+	char       heading[128];
+	/* the page on screen, a line a texture, in white to be tinted */
+	struct { SDL_Texture *tex; int w, h, line; } row[RD_PAGE_LINES];
+	int        nrows, row_page;
+} g_rd;
+
+static int rd_measure(void *ctx, const char *s, int n, bool heading)
+{
+	TTF_Font *f = heading ? ui_font(UI_F_LABEL) : ui_font_reading();
+	char buf[1024];
+	int w = 0;
+
+	(void)ctx;
+	if (n >= (int)sizeof buf) n = sizeof buf - 1;
+	memcpy(buf, s, (size_t)n);
+	buf[n] = '\0';
+	if (f) TTF_SizeUTF8(f, buf, &w, NULL);
+	return w;
+}
+
+static void rd_rows_free(void)
+{
+	int i;
+
+	for (i = 0; i < g_rd.nrows; i++)
+		if (g_rd.row[i].tex) SDL_DestroyTexture(g_rd.row[i].tex);
+	g_rd.nrows = 0;
+	g_rd.row_page = -1;
+}
+
+static void rd_chapter_free(void)
+{
+	rd_rows_free();
+	free(g_rd.starts);
+	g_rd.starts = NULL;
+	free(g_rd.pairs);
+	g_rd.pairs = NULL;
+	g_rd.npairs = 0;
+	if (g_rd.chapter >= 0) { epub_text_free(&g_rd.text); rp_free(&g_rd.pages); }
+	g_rd.chapter = -1;
+	g_rd.heading[0] = '\0';
+}
+
+static void rd_close(void)
+{
+	rd_chapter_free();
+	free(g_rd.spans);
+	if (g_rd.e) { epub_book_free(&g_rd.book); epub_close(g_rd.e); }
+	memset(&g_rd, 0, sizeof g_rd);
+	g_rd.chapter = g_rd.unreadable = g_rd.row_page = -1;
+}
+
+/* A piece that runs to the end of its audio says so with -1 */
+static double rd_end(double to) { return to < 0 ? 1e18 : to; }
+
+/* The book's EPUB, and which stretch of which audio file each chapter is read
+ * from. Every chapter's overlay is read once for that, and let go again: a
+ * long book's pieces all at once would be tens of megabytes. */
+static bool rd_open(int al)
+{
+	char path[LIB_PATH * 2];
+	Uint32 t0 = SDL_GetTicks();
+	int c, i, pieces = 0;
+
+	rd_close();
+	if (al < 0 || !read_along_epub(al, path, sizeof path) || !(g_rd.e = epub_open(path))) return false;
+	if (!epub_book_read(g_rd.e, &g_rd.book)) { epub_close(g_rd.e); g_rd.e = NULL; return false; }
+	for (c = 0; c < g_rd.book.nchapters; c++) {
+		epub_pair *pairs = NULL;
+		int n = epub_overlay(g_rd.e, &g_rd.book.chapters[c], &pairs);
+
+		for (i = 0; i < n; i++) {
+			rd_span *s = g_rd.nspans ? &g_rd.spans[g_rd.nspans - 1] : NULL;
+
+			if (!s || s->chapter != c || strcmp(s->audio, pairs[i].audio)) {
+				rd_span *more = realloc(g_rd.spans, (size_t)(g_rd.nspans + 1) * sizeof *more);
+
+				if (!more) break;
+				g_rd.spans = more;
+				s = &g_rd.spans[g_rd.nspans++];
+				s->chapter = c;
+				snprintf(s->audio, sizeof s->audio, "%s", pairs[i].audio);
+				s->from = pairs[i].from;
+				s->to = rd_end(pairs[i].to);
+			}
+			if (pairs[i].from < s->from) s->from = pairs[i].from;
+			if (rd_end(pairs[i].to) > s->to) s->to = rd_end(pairs[i].to);
+		}
+		if (n > 0) pieces += n;
+		free(pairs);
+	}
+	fprintf(stderr, "lore: text of %d chapters, %d pieces in %d runs, %u ms\n",
+	        g_rd.book.nchapters, pieces, g_rd.nspans, (unsigned)(SDL_GetTicks() - t0));
+	return true;
+}
+
+/* The chapter read at `at` seconds into `audio`: the one whose run started
+ * last, so a silence between two chapters stays on the one just read, and the
+ * moments before a file's first words are its first chapter's. -1 when no
+ * chapter is read from this file at all. */
+static int rd_chapter_at(const char *audio, double at)
+{
+	int i, got = -1;
+
+	for (i = 0; i < g_rd.nspans; i++) {
+		const rd_span *s = &g_rd.spans[i];
+
+		if (strcmp(s->audio, audio)) continue;
+		if (got < 0 || (s->from <= at && s->from >= g_rd.spans[got].from)) got = i;
+	}
+	return got < 0 ? -1 : g_rd.spans[got].chapter;
+}
+
+/* Lay a chapter out. False leaves none laid out. */
+static bool rd_chapter(int c)
+{
+	TTF_Font *body = ui_font_reading(), *head = ui_font(UI_F_LABEL);
+	Uint32 t0 = SDL_GetTicks();
+	rp_box box;
+	int i;
+
+	rd_chapter_free();
+	if (c < 0 || c >= g_rd.book.nchapters || !body || !head) return false;
+	g_rd.npairs = epub_overlay(g_rd.e, &g_rd.book.chapters[c], &g_rd.pairs);
+	if (g_rd.npairs <= 0 ||
+	    !epub_text_read(g_rd.e, &g_rd.book.chapters[c], g_rd.pairs, g_rd.npairs, &g_rd.text)) {
+		free(g_rd.pairs);
+		g_rd.pairs = NULL;
+		g_rd.npairs = 0;
+		return false;
+	}
+	box.width = RD_W;
+	box.height = RD_BOT - RD_TOP;
+	box.line_h = TTF_FontLineSkip(body) * 5 / 4;
+	box.head_h = TTF_FontLineSkip(head) * 3 / 2;
+	box.gap = box.line_h / 3;
+	if (!rp_layout(&g_rd.text, &box, rd_measure, NULL, &g_rd.pages)) {
+		epub_text_free(&g_rd.text);
+		free(g_rd.pairs);
+		g_rd.pairs = NULL;
+		g_rd.npairs = 0;
+		return false;
+	}
+	g_rd.chapter = c;
+	if ((g_rd.starts = malloc((size_t)g_rd.npairs * sizeof *g_rd.starts)))
+		rp_sentences(&g_rd.text, g_rd.npairs, g_rd.starts);
+	/* What the chapter calls itself, for the line over its later pages */
+	for (i = 0; i < g_rd.text.nparas; i++)
+		if (g_rd.text.paras[i].heading) {
+			int n = g_rd.text.paras[i].to - g_rd.text.paras[i].from;
+
+			if (n >= (int)sizeof g_rd.heading) n = sizeof g_rd.heading - 1;
+			memcpy(g_rd.heading, g_rd.text.text + g_rd.text.paras[i].from, (size_t)n);
+			g_rd.heading[n] = '\0';
+			for (n = 0; g_rd.heading[n]; n++) if (g_rd.heading[n] == '\n') g_rd.heading[n] = ' ';
+			break;
+		}
+	fprintf(stderr, "lore: chapter %d, %d pieces, %d lines on %d pages, %u ms\n", c + 1,
+	        g_rd.npairs, g_rd.pages.nlines, g_rd.pages.npages, (unsigned)(SDL_GetTicks() - t0));
+	return true;
+}
+
+/* The piece being read at `at` in `audio`, or -1 between two, before the
+ * first and after the last. `*page` is the page to show either way: where the
+ * voice is within the piece, by time, so a paragraph longer than a page turns
+ * partway through; with no piece, the page last read. */
+static int rd_piece_at(const char *audio, double at, int hint, int *page)
+{
+	int i, cur = -1, last = -1, byte = -1, line;
+
+	if (hint >= 0 && hint < g_rd.npairs && at >= g_rd.pairs[hint].from &&
+	    at < rd_end(g_rd.pairs[hint].to) && !strcmp(g_rd.pairs[hint].audio, audio))
+		cur = hint;
+	for (i = 0; cur < 0 && i < g_rd.npairs; i++) {
+		const epub_pair *p = &g_rd.pairs[i];
+
+		if (strcmp(p->audio, audio)) continue;
+		if (at >= p->from && at < rd_end(p->to)) cur = i;
+		else if (rd_end(p->to) <= at && g_rd.text.marks[i].from >= 0) last = i;
+	}
+	if (cur >= 0 && g_rd.text.marks[cur].from >= 0) {
+		const epub_mark *m = &g_rd.text.marks[cur];
+		double len = rd_end(g_rd.pairs[cur].to) - g_rd.pairs[cur].from;
+		double k = len > 0 && len < 1e9 ? (at - g_rd.pairs[cur].from) / len : 0;
+
+		byte = m->from + (int)(k * (m->to - m->from - 1));
+	} else if (cur < 0 && last >= 0) {
+		byte = g_rd.text.marks[last].to - 1;
+	}
+	line = byte >= 0 ? rp_line_of(&g_rd.pages, byte) : -1;
+	*page = line >= 0 ? g_rd.pages.lines[line].page : 0;
+	return cur;
+}
+
+/* L1 and R1: back to the start of the sentence being read, or of the one
+ * before when this one has only just begun, and on to the next. Past either
+ * end of the chapter it is the next chapter's start or the last one's when
+ * that is in the same file, and otherwise what L1 and R1 do on Now Playing.
+ *
+ * The daemon takes a seek to a tenth of a second and lands near it, not on
+ * it: asked for rounded up, so the place lands inside the sentence, and R1
+ * looks a little past where it is, so one press cannot ask for the sentence
+ * it has just reached. */
+static void rd_step(const char *audio, double at, int dir)
+{
+	double to = -1;
+	int i, here = -1;
+
+	for (i = 0; g_rd.starts && i < g_rd.npairs; i++) {
+		const epub_pair *p = &g_rd.pairs[i];
+
+		if (!g_rd.starts[i] || strcmp(p->audio, audio)) continue;
+		if (dir > 0) {
+			if (p->from > at + 0.3) { to = p->from; break; }
+		} else if (p->from <= at) {
+			if (here >= 0 && at - p->from < 1.5) to = g_rd.pairs[here].from;
+			else                                 to = p->from;
+			here = i;
+		}
+	}
+	/* L1 in the chapter's first sentence, just begun: nothing before it here */
+	if (dir < 0 && here >= 0 && to == g_rd.pairs[here].from && at - to < 1.5) {
+		int first = -1;
+
+		for (i = 0; i < g_rd.npairs && first < 0; i++)
+			if (g_rd.starts[i] && !strcmp(g_rd.pairs[i].audio, audio)) first = i;
+		if (first == here) to = -1;
+	}
+	if (to < 0) {
+		/* another chapter read from this same file */
+		for (i = 0; i < g_rd.nspans; i++) {
+			const rd_span *s = &g_rd.spans[i];
+
+			if (s->chapter == g_rd.chapter || strcmp(s->audio, audio)) continue;
+			if (dir > 0 && s->from > at && (to < 0 || s->from < to)) to = s->from;
+			if (dir < 0 && s->from < at && s->from > to) to = s->from;
+		}
+	}
+	if (to < 0) {
+		if (dir > 0) musec_next();
+		else         musec_prev();
+		return;
+	}
+	musec_seek_by(ceil(to * 10) / 10 - musec_now()->at);
+}
+
+/* The lines of a page as textures, made when the page is turned to */
+static void rd_rows(SDL_Renderer *r, int page)
+{
+	int i;
+
+	if (page == g_rd.row_page) return;
+	rd_rows_free();
+	g_rd.row_page = page;
+	for (i = 0; i < g_rd.pages.nlines && g_rd.nrows < RD_PAGE_LINES; i++) {
+		const rp_line *l = &g_rd.pages.lines[i];
+		char buf[1024];
+		SDL_Surface *s;
+		int n = l->to - l->from;
+
+		if (l->page != page) continue;
+		if (n >= (int)sizeof buf) n = sizeof buf - 1;
+		memcpy(buf, g_rd.text.text + l->from, (size_t)n);
+		buf[n] = '\0';
+		s = TTF_RenderUTF8_Blended(l->heading ? ui_font(UI_F_LABEL) : ui_font_reading(), buf,
+		                           (SDL_Color){ 255, 255, 255, 255 });
+		if (!s) continue;
+		g_rd.row[g_rd.nrows].tex = SDL_CreateTextureFromSurface(r, s);
+		g_rd.row[g_rd.nrows].w = s->w;
+		g_rd.row[g_rd.nrows].h = s->h;
+		g_rd.row[g_rd.nrows].line = i;
+		SDL_FreeSurface(s);
+		if (g_rd.row[g_rd.nrows].tex) g_rd.nrows++;
+	}
+}
+
+static void rd_strip(SDL_Renderer *r, SDL_Texture *t, int x, int y, int from, int to, int h, SDL_Color c)
+{
+	SDL_Rect src = { from, 0, to - from, h }, dst = { x + from, y, to - from, h };
+
+	if (to <= from) return;
+	SDL_SetTextureColorMod(t, c.r, c.g, c.b);
+	SDL_RenderCopy(r, t, &src, &dst);
+}
+
+/* `cur` is the piece being read, -1 for none; `page` -1 when this part of the
+ * book has no text. */
+static unsigned rd_draw(app *a, const mu_now *mn, const char *title, int cur, int page)
+{
+	SDL_Renderer *r = a->r;
+	TTF_Font *fs = ui_font(UI_F_META);
+	SDL_Color acc = { (Uint8)(LORE_ACCENT >> 16), (Uint8)(LORE_ACCENT >> 8), (Uint8)LORE_ACCENT, 255 };
+	bool paused = mn->state != MU_PLAYING;
+	int bar = TORTOS_SCREEN_H - 128, fill, i;
+	char t0[16], t1[20], line[400];
+
+	SDL_SetRenderDrawColor(r, UI_BG_R, UI_BG_G, UI_BG_B, 255);
+	SDL_RenderClear(r);
+	SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+	ui_glow(r, &(SDL_Rect){ 0, TORTOS_SCREEN_H - 240, TORTOS_SCREEN_W, 480 }, LORE_ACCENT, 34, 1.7f);
+
+	/* The book and the chapter, over every page but the one the chapter's
+	 * own heading opens. Cut short with dots when it is too long: it is a
+	 * label, and the words under it are what is being read. */
+	if (page != 0) {
+		size_t n;
+
+		if (page > 0 && g_rd.heading[0]) snprintf(line, sizeof line, "%s  -  %s", title, g_rd.heading);
+		else                             snprintf(line, sizeof line, "%s", title);
+		for (n = strlen(line); n > 4 && ui_text_width(fs, line) > RD_W; ) {
+			do n--; while (n > 4 && ((unsigned char)line[n] & 0xC0) == 0x80);
+			snprintf(line + n, sizeof line - n, "...");
+		}
+		ui_text(r, fs, line, RD_X, 30, -1, UI_TEXT_DIM);
+	}
+
+	if (page < 0) {
+		TTF_Font *f = ui_font(UI_F_LABEL);
+
+		ui_text(r, f, "No text for this part", TORTOS_SCREEN_W / 2,
+		        (RD_TOP + RD_BOT) / 2 - TTF_FontHeight(f) / 2, 0, UI_TEXT_DIM);
+	} else {
+		const epub_mark *m = cur >= 0 ? &g_rd.text.marks[cur] : NULL;
+
+		rd_rows(r, page);
+		for (i = 0; i < g_rd.nrows; i++) {
+			const rp_line *l = &g_rd.pages.lines[g_rd.row[i].line];
+			SDL_Texture *t = g_rd.row[i].tex;
+			int w = g_rd.row[i].w, h = g_rd.row[i].h, y = RD_TOP + l->y, x0 = 0, x1 = 0;
+			/* a heading wears Lore's parchment, lighter while it is read */
+			SDL_Color dim = l->heading ? acc : UI_TEXT_DIM;
+			SDL_Color lit = l->heading ? (SDL_Color){ 0xF0, 0xDC, 0xB8, 255 } : UI_TEXT;
+
+			if (m && m->from >= 0 && m->from < l->to && m->to > l->from) {
+				int from = m->from > l->from ? m->from : l->from;
+				int to = m->to < l->to ? m->to : l->to;
+
+				x0 = from > l->from ? rd_measure(NULL, g_rd.text.text + l->from, from - l->from, l->heading) : 0;
+				x1 = to < l->to ? rd_measure(NULL, g_rd.text.text + l->from, to - l->from, l->heading) : w;
+				if (x0 > w) x0 = w;
+				if (x1 > w) x1 = w;
+			}
+			rd_strip(r, t, RD_X, y, 0, x0, h, dim);
+			rd_strip(r, t, RD_X, y, x0, x1, h, lit);
+			rd_strip(r, t, RD_X, y, x1, w, h, dim);
+		}
+	}
+
+	/* Where in the file, as on Now Playing */
+	fill = mn->len > 0 ? (int)(RD_W * (mn->at / mn->len)) : 0;
+	if (fill > RD_W) fill = RD_W;
+	ui_round_rect(r, &(SDL_Rect){ RD_X, bar, RD_W, UI_BAR_H }, UI_BAR_H / 2, (SDL_Color){ 255, 255, 255, 34 });
+	if (fill > 0)
+		ui_round_rect(r, &(SDL_Rect){ RD_X, bar, fill, UI_BAR_H }, UI_BAR_H / 2,
+		              paused ? ui_fade(acc, 0.45f) : acc);
+	mmss(t0, sizeof t0, mn->at);
+	t1[0] = '-';
+	mmss(t1 + 1, sizeof t1 - 1, mn->len - mn->at);
+	ui_text(r, fs, t0, RD_X, bar + 16, -1, UI_TEXT_SOFT);
+	ui_text(r, fs, t1, RD_X + RD_W, bar + 16, 1, UI_TEXT_SOFT);
+	if (paused) ui_text(r, fs, mn->state == MU_PAUSED ? "Paused" : "Stopped", TORTOS_SCREEN_W / 2, bar + 16, 0, acc);
+	ui_text(r, fs, paused ? "A: play    L1/R1: sentence    Left/Right: seek    B: back"
+	                      : "A: pause    L1/R1: sentence    Left/Right: seek    B: back",
+	        TORTOS_SCREEN_W / 2, TORTOS_SCREEN_H - 72, 0, UI_TEXT_DIM);
+	return draw_battery_dot(r);
+}
+
+/* MUSE_BACK for B, which is Now Playing underneath, and for a book whose text
+ * cannot be read or a queue that has moved on to something without any;
+ * MUSE_CLOSE for SELECT and the power button, and MUSE_REBUILT when MENU's
+ * Rescan Folder replaced the library, as on Now Playing. */
+static muse_exit lore_read_screen(app *a)
+{
+	struct { mu_state st; int sec, len, index, chapter, cur, page; } shown, drawn;
+	/* The daemon says where it is once a second, to a tenth, and a word can
+	 * be a quarter of one: between two reports the place is carried forward
+	 * on the clock, at the book's speed. */
+	double base_at = -1, said_at = -1;
+	Uint32 base_ms = 0;
+	unsigned due = 0;
+	int al = ml_album_of(&g_muse, musec_track(musec_now()->index)), cur = -1;
+	const ml_book_names *bn = book_names(al);
+	muse_exit how = MUSE_BACK;
+
+	if (!rd_open(al)) return MUSE_BACK;
+	memset(&drawn, 0xff, sizeof drawn);
+	plat_input_flush();
+	memset(&a->in, 0, sizeof a->in);
+
+	while (!want_quit && a->running) {
+		const mu_now *mn;
+		const char *track, *audio;
+		bool touched = false;
+		double at;
+		unsigned now;
+		int b, c, page = -1;
+
+		muse_screen_poll();
+		mn = musec_now();
+		plat_input_poll(&a->in);
+		if (a->in.quit_requested) { a->running = false; how = MUSE_CLOSE; break; }
+		if (a->in.pressed[IN_POWER] || idle_due(a)) { muse_power(a); how = MUSE_CLOSE; break; }
+		if (a->in.pressed[IN_BACK]) break;
+		if (muse_kind_button(a)) { how = MUSE_CLOSE; break; }
+		if (a->in.pressed[IN_MENU]) {
+			how = muse_menu(a);
+			if (how != MUSE_BACK) break;
+			memset(&drawn, 0xff, sizeof drawn);  /* the menu drew over it */
+			continue;
+		}
+		if (a->in.pressed[IN_ACCEPT])    musec_toggle();
+		if (in_repeat(&a->in, IN_LEFT))  musec_seek_by(-seek_step(&a->in, IN_LEFT));
+		if (in_repeat(&a->in, IN_RIGHT)) musec_seek_by(+seek_step(&a->in, IN_RIGHT));
+		if (muse_keys(a)) {
+			muse_locked(a);
+			if (!a->running || g_muse_gone) { how = MUSE_CLOSE; break; }
+			memset(&drawn, 0xff, sizeof drawn);
+			continue;
+		}
+
+		/* The queue has left this book: there is nothing here to read */
+		track = musec_track(mn->index);
+		if (ml_album_of(&g_muse, track) != al || !(audio = strstr(track, ".epub/"))) break;
+		audio += 6;
+
+		now = plat_now_ms();
+		if (mn->at != said_at) {
+			double carried = base_at + (now - base_ms) / 1000.0 * musec_speed();
+
+			/* A report a little off where the clock had carried it to is
+			 * the tenth it is rounded to: leaned toward, so the words do
+			 * not step back. Anything more is a seek. */
+			said_at = mn->at;
+			base_at = base_at >= 0 && fabs(mn->at - carried) < 0.3 ? carried + (mn->at - carried) * 0.3
+			                                                       : mn->at;
+			base_ms = now;
+		}
+		at = base_at;
+		if (mn->state == MU_PLAYING) {
+			double since = (now - base_ms) / 1000.0;
+
+			at += (since < 1.5 ? since : 1.5) * musec_speed();
+		} else {
+			base_ms = now;
+		}
+
+		c = rd_chapter_at(audio, at);
+		if (c != g_rd.chapter && c >= 0 && c != g_rd.unreadable) {
+			if (!rd_chapter(c)) {
+				g_rd.unreadable = c;
+				fprintf(stderr, "lore: chapter %d's text cannot be read\n", c + 1);
+			}
+			cur = -1;
+		}
+		/* By sentence, in a part that has its words; by file, as on Now
+		 * Playing, in one that has none */
+		b = in_repeat(&a->in, IN_R1) ? +1 : in_repeat(&a->in, IN_L1) ? -1 : 0;
+		if (b) {
+			int dir = b;
+
+			if (c >= 0 && g_rd.chapter == c) rd_step(audio, at, dir);
+			else if (dir > 0)                musec_next();
+			else                             musec_prev();
+			base_at = said_at = -1;              /* where it lands is a new place */
+		}
+		if (c >= 0 && g_rd.chapter == c) cur = rd_piece_at(audio, at, cur, &page);
+		else                             cur = -1;
+
+		memset(&shown, 0, sizeof shown);
+		shown.st = mn->state;
+		shown.sec = (int)(mn->at + 0.5);
+		shown.len = (int)(mn->len + 0.5);
+		shown.index = mn->index;
+		shown.chapter = page < 0 ? -1 : g_rd.chapter;
+		shown.cur = cur;
+		shown.page = page;
+		for (b = 0; b < IN_COUNT && !touched; b++)
+			touched = a->in.pressed[b] || a->in.down[b];
+
+		if (touched || memcmp(&shown, &drawn, sizeof shown) || (int)(now - due) >= 0) {
+			unsigned wait = rd_draw(a, mn, bn && bn->title[0] ? bn->title : g_rd.book.title, cur, page);
+			Uint32 osd;
+
+			plat_draw_osd(a->r);
+			osd = plat_osd_until();
+			plat_present();
+			drawn = shown;
+			due = now + (wait < 1000 ? wait : 1000);
+			if (osd != UINT32_MAX && (int)(osd - due) < 0) due = osd;
+			SDL_Delay(8);
+		} else {
+			SDL_Delay(16);
+		}
+	}
+
+	rd_close();
+	plat_input_flush();
+	memset(&a->in, 0, sizeof a->in);
+	return how;
+}
+
 /* MUSE_CLOSE for SELECT and the power button, which leave Muse altogether;
  * MUSE_BACK for B, which is the album's tracks underneath; MUSE_REBUILT when
  * MENU's Rescan Folder replaced the library. MENU otherwise comes back here. */
@@ -9880,6 +10419,17 @@ static muse_exit muse_now_screen(app *a)
 		 * which made one button mean two things a screen apart; it is left
 		 * free in Muse for something that needs it. Eric's call, 2026-09-19. */
 		if (a->in.pressed[IN_ACCEPT])       musec_toggle();
+		/* What X was left free for: a book that has its text shows it (#102) */
+		if (a->in.pressed[IN_X]) {
+			int al = ml_album_of(&g_muse, musec_track(mn->index));
+
+			if (musec_is_book() && al >= 0 && g_muse.albums[al].read_along) {
+				how = lore_read_screen(a);
+				if (how != MUSE_BACK) break;
+				memset(&drawn, 0, sizeof drawn);
+				continue;
+			}
+		}
 		/* The mode, on music; on a book, which plays in order whatever the
 		 * mode says, its speed. */
 		if (a->in.pressed[IN_Y]) {

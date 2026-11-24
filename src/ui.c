@@ -106,6 +106,19 @@ bool ui_init(SDL_Renderer *r, const char *font_path)
 	return fonts[UI_F_TITLE] != NULL;
 }
 
+#define READING_PT 40
+static TTF_Font *f_reading;
+
+TTF_Font *ui_font_reading(void)
+{
+	if (!f_reading && font_path_kept[0]) {
+		f_reading = TTF_OpenFont(font_path_kept, READING_PT);
+		if (!f_reading)
+			fprintf(stderr, "font %s @%d: %s\n", font_path_kept, READING_PT, TTF_GetError());
+	}
+	return f_reading;
+}
+
 static void glyphs_free(void);
 static void digits_free(void);
 
@@ -120,6 +133,7 @@ void ui_quit(void)
 		if (fonts[i]) { TTF_CloseFont(fonts[i]); fonts[i] = NULL; }
 	if (f_mark) { TTF_CloseFont(f_mark); f_mark = NULL; }
 	if (f_over) { TTF_CloseFont(f_over); f_over = NULL; }
+	if (f_reading) { TTF_CloseFont(f_reading); f_reading = NULL; }
 	TTF_Quit();
 }
 

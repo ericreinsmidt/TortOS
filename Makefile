@@ -19,7 +19,7 @@ all: check
 CHECKS = check-cheevos check-hare check-httpd check-idle check-rahash \
          check-raset check-xfer check-menus check-artscrape check-artrun check-audioout \
          check-db check-stats check-sort check-bt check-ss \
-         check-muselib check-tags check-epub check-musequeue check-museart check-controls check-logpack \
+         check-muselib check-tags check-epub check-readpage check-musequeue check-museart check-controls check-logpack \
          check-clock check-update check-release
 
 check:
@@ -361,6 +361,15 @@ build-native/epub-check: tools/epub-check.c src/epub.c src/epub.h FORCE
 	@mkdir -p build-native
 	$(CC) -std=gnu11 -Wall -Wextra -D_GNU_SOURCE -O1 -g \
 	      -o $@ tools/epub-check.c src/epub.c -lz
+
+# Lore's reading pages (#102): a chapter's words broken into lines and pages
+check-readpage: build-native/readpage-check
+	@./build-native/readpage-check
+
+build-native/readpage-check: tools/readpage-check.c src/readpage.c src/readpage.h src/epub.h FORCE
+	@mkdir -p build-native
+	$(CC) -std=gnu11 -Wall -Wextra -D_GNU_SOURCE -O1 -g \
+	      -o $@ tools/readpage-check.c src/readpage.c
 
 check-muselib: build-native/muselib-check
 	@./build-native/muselib-check
