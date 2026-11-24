@@ -86,12 +86,12 @@ check-hare: build-native/hare-check
 	@./build-native/hare-check
 
 build-native/hare-check: tools/hare-check.c src/hare.c src/httpd.c src/xfer.c src/muselib.c \
-                         src/update.c src/rajson.c src/net.c src/atomic.c FORCE
+                         src/epub.c src/update.c src/rajson.c src/net.c src/atomic.c FORCE
 	@mkdir -p build-native
 	$(CC) -std=gnu11 -Wall -Wextra -Wno-unused-parameter -D_GNU_SOURCE -O1 -g \
 	      -DTORTOS_VERSION='"check"' \
 	      -o $@ tools/hare-check.c src/hare.c src/httpd.c src/xfer.c src/muselib.c \
-	      src/update.c src/rajson.c src/net.c src/atomic.c
+	      src/epub.c src/update.c src/rajson.c src/net.c src/atomic.c -lz
 
 # Hare's transport, driven by a real client over a real socket. An HTTP parser
 # is where "looks right" and "is right" part company: every browser sends the
@@ -365,10 +365,10 @@ build-native/epub-check: tools/epub-check.c src/epub.c src/epub.h FORCE
 check-muselib: build-native/muselib-check
 	@./build-native/muselib-check
 
-build-native/muselib-check: tools/muselib-check.c src/muselib.c src/muselib.h src/tags.h FORCE
+build-native/muselib-check: tools/muselib-check.c src/muselib.c src/muselib.h src/tags.h src/epub.c src/epub.h FORCE
 	@mkdir -p build-native
 	$(CC) -std=gnu11 -Wall -Wextra -D_GNU_SOURCE -O1 -g \
-	      -o $@ tools/muselib-check.c src/muselib.c
+	      -o $@ tools/muselib-check.c src/muselib.c src/epub.c -lz
 
 # The logs pack: names and Bluetooth addresses masked, and a whole pack
 # unpacked with the same tar and read back.

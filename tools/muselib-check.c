@@ -7,7 +7,9 @@
  * litter a Mac leaves on a card copied from it, and read back. Then the
  * questions the screens ask of it: which album is this track in, where is that
  * album's cover kept, and which album is each card on the shelf in either of
- * its orders.
+ * its orders. Then read-along books (#102): an EPUB 3 with media overlays in
+ * a book's folder, built here with its parts stored, the way Storyteller
+ * writes them.
  *
  * No SDL, no daemon, no device.
  */
@@ -16,6 +18,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <zlib.h>
 
 #include "../src/muselib.h"
 
@@ -630,6 +633,225 @@ static void card(void)
 	ml_free(&l);
 }
 
+/* ---- read-along books (#102) ---------------------------------------------- */
+
+/* A small EPUB at `rel`, every part stored: the package names `audio` (hrefs
+ * from the package's folder, in that order) and, when `timed`, gives its one
+ * chapter an overlay. The scan reads only the package, so the audio is a few
+ * bytes standing in for it. */
+static void put_le(FILE *f, unsigned long v, int bytes)
+{
+	while (bytes--) { fputc((int)(v & 255), f); v >>= 8; }
+}
+
+static void epub_at(const char *rel, const char *const *audio, int naudio, bool timed)
+{
+	static const char *container =
+		"<container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\">"
+		"<rootfiles><rootfile full-path=\"OEBPS/content.opf\"/></rootfiles></container>";
+	char opf[2048], names[8][128], p[512];
+	const char *data[8];
+	unsigned long at[8];
+	size_t k;
+	int n = 0, i;
+	FILE *f;
+
+	k = (size_t)snprintf(opf, sizeof opf,
+		"<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\"><metadata "
+		"xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>A Read-Along Book</dc:title>"
+		"<dc:creator>Some Author</dc:creator></metadata><manifest>"
+		"<item id=\"c1\" href=\"Text/ch1.xhtml\" media-type=\"application/xhtml+xml\"%s/>"
+		"<item id=\"ov1\" href=\"MediaOverlays/ch1.smil\" media-type=\"application/smil+xml\"/>",
+		timed ? " media-overlay=\"ov1\"" : "");
+	for (i = 0; i < naudio; i++)
+		k += (size_t)snprintf(opf + k, sizeof opf - k,
+			"<item id=\"a%d\" href=\"%s\" media-type=\"audio/mp4\"/>", i, audio[i]);
+	snprintf(opf + k, sizeof opf - k, "</manifest><spine><itemref idref=\"c1\"/></spine></package>");
+
+	snprintf(names[n], sizeof names[n], "mimetype");             data[n++] = "application/epub+zip";
+	snprintf(names[n], sizeof names[n], "META-INF/container.xml"); data[n++] = container;
+	snprintf(names[n], sizeof names[n], "OEBPS/content.opf");    data[n++] = opf;
+	snprintf(names[n], sizeof names[n], "OEBPS/Text/ch1.xhtml"); data[n++] = "<p id=\"s1\">Words.</p>";
+	snprintf(names[n], sizeof names[n], "OEBPS/MediaOverlays/ch1.smil");
+	data[n++] = "<smil><body><par><text src=\"../Text/ch1.xhtml#s1\"/>"
+	            "<audio src=\"../Audio/00001-00001.mp4\" clipBegin=\"0s\" clipEnd=\"1s\"/></par></body></smil>";
+	for (i = 0; i < naudio && n < 8; i++) {
+		snprintf(names[n], sizeof names[n], "OEBPS/%s", audio[i]);
+		data[n++] = "not really audio";
+	}
+
+	snprintf(p, sizeof p, "%s/%s", root, rel);
+	if (!(f = fopen(p, "wb"))) { perror(p); return; }
+	for (i = 0; i < n; i++) {
+		size_t len = strlen(data[i]), nl = strlen(names[i]);
+
+		at[i] = (unsigned long)ftell(f);
+		put_le(f, 0x04034b50, 4); put_le(f, 20, 2); put_le(f, 0, 2); put_le(f, 0, 2);
+		put_le(f, 0, 4); put_le(f, crc32(0, (const unsigned char *)data[i], (uInt)len), 4);
+		put_le(f, len, 4); put_le(f, len, 4); put_le(f, nl, 2); put_le(f, 0, 2);
+		fwrite(names[i], 1, nl, f);
+		fwrite(data[i], 1, len, f);
+	}
+	{
+		unsigned long cd = (unsigned long)ftell(f), end;
+
+		for (i = 0; i < n; i++) {
+			size_t len = strlen(data[i]), nl = strlen(names[i]);
+
+			put_le(f, 0x02014b50, 4); put_le(f, 20, 2); put_le(f, 20, 2); put_le(f, 0, 2);
+			put_le(f, 0, 2); put_le(f, 0, 4);
+			put_le(f, crc32(0, (const unsigned char *)data[i], (uInt)len), 4);
+			put_le(f, len, 4); put_le(f, len, 4); put_le(f, nl, 2);
+			put_le(f, 0, 2); put_le(f, 0, 2); put_le(f, 0, 2); put_le(f, 0, 2);
+			put_le(f, 0, 4); put_le(f, at[i], 4);
+			fwrite(names[i], 1, nl, f);
+		}
+		end = (unsigned long)ftell(f);
+		put_le(f, 0x06054b50, 4); put_le(f, 0, 2); put_le(f, 0, 2);
+		put_le(f, (unsigned long)n, 2); put_le(f, (unsigned long)n, 2);
+		put_le(f, end - cd, 4); put_le(f, cd, 4); put_le(f, 0, 2);
+	}
+	fclose(f);
+}
+
+static const char *track_path(const ml_lib *l, int al, int i)
+{
+	return al >= 0 && i < l->albums[al].n ? l->tracks[l->albums[al].first + i].path : "";
+}
+
+/* An EPUB 3 with media overlays in a book's folder is the book: Storyteller
+ * writes the audio inside it, cut at the audiobook's chapters and named in
+ * the order it plays ("00001-00001.mp4", "00001-00002.mp4"), so its tracks
+ * are those files in name order, as paths through the .epub, which is a file
+ * and so cannot be a folder of the same name. */
+static void read_along(void)
+{
+	static const char *const storyteller[] = {      /* the manifest's order is not the play order */
+		"Audio/00001-00002.mp4", "Audio/00001-00001.mp4", "Audio/00002-00001.mp4",
+	};
+	static const char *const one[] = { "Audio/00001-00001.mp4" };
+	char c[300], img[600], want[600];
+	ml_lib l;
+	int ra, au, both, plain, two, odd, n;
+
+	printf("read-along books\n");
+	dir("ra");
+	dir("ra/Music");
+	dir("ra/Music/Album");
+	epub_at("ra/Music/Album/In Music.epub", one, 1, true);  /* Music is not books */
+	dir("ra/Audiobooks");
+	dir("ra/Audiobooks/Read Along");
+	epub_at("ra/Audiobooks/Read Along/Read Along.epub", storyteller, 3, true);
+	touch("ra/Audiobooks/Read Along/._Read Along.epub");         /* AppleDouble */
+	touch("ra/Audiobooks/Read Along/cover.jpg");
+	dir("ra/Audiobooks/Some Author");
+	dir("ra/Audiobooks/Some Author/Second Book");
+	epub_at("ra/Audiobooks/Some Author/Second Book/Second.epub", one, 1, true);
+	dir("ra/Audiobooks/Both");                                   /* the audiobook beside it */
+	epub_at("ra/Audiobooks/Both/Both.epub", storyteller, 3, true);
+	touch("ra/Audiobooks/Both/Both 01.mp3");
+	touch("ra/Audiobooks/Both/Both 02.mp3");
+	dir("ra/Audiobooks/Plain");                                  /* an ebook with no timing */
+	epub_at("ra/Audiobooks/Plain/Plain.epub", one, 1, false);
+	touch("ra/Audiobooks/Plain/Plain 01.mp3");
+	dir("ra/Audiobooks/Untimed");
+	epub_at("ra/Audiobooks/Untimed/Untimed.epub", one, 1, false);
+	dir("ra/Audiobooks/No Audio");
+	epub_at("ra/Audiobooks/No Audio/No Audio.epub", NULL, 0, true);
+	dir("ra/Audiobooks/Broken");
+	touch("ra/Audiobooks/Broken/Broken.epub");                   /* empty: no zip */
+	dir("ra/Audiobooks/Broken Beside");
+	touch("ra/Audiobooks/Broken Beside/Broken Beside.epub");
+	touch("ra/Audiobooks/Broken Beside/Broken Beside 01.mp3");
+	dir("ra/Audiobooks/Two");                                    /* two timed: the first by name */
+	epub_at("ra/Audiobooks/Two/B.epub", storyteller, 3, true);
+	epub_at("ra/Audiobooks/Two/A.epub", one, 1, true);
+	epub_at("ra/Audiobooks/Loose.epub", storyteller, 3, true);   /* a book needs a folder */
+	dir("ra/Audiobooks/Odd.epub");                               /* a folder, named like one */
+	touch("ra/Audiobooks/Odd.epub/01 Odd.mp3");
+	snprintf(c, sizeof c, "%s/ra", root);
+
+	CHECK(ml_scan_card(c, &l), "a card with read-along books scans");
+	ra    = album_named(&l, "Read Along");
+	au    = album_named(&l, "Second Book");
+	both  = album_named(&l, "Both");
+	plain = album_named(&l, "Plain");
+	two   = album_named(&l, "Two");
+	odd   = ml_album_of(&l, "Audiobooks/Odd.epub/01 Odd.mp3");  /* shown "Odd epub" */
+	CHECK(ml_count(&l, false) == 0, "an EPUB in Music is no album: %d", ml_count(&l, false));
+	CHECK(ml_count(&l, true) == 7,
+	      "seven books, none for an untimed EPUB alone, one with no audio, a damaged one, or one "
+	      "straight in Audiobooks: %d", ml_count(&l, true));
+	CHECK(ml_album_of(&l, "Audiobooks/Loose.epub/OEBPS/Audio/00001-00001.mp4") == -1,
+	      "a read-along EPUB needs a folder of its own, as a book's audio does");
+	CHECK(album_named(&l, "Untimed") < 0 && album_named(&l, "No Audio") < 0 &&
+	      album_named(&l, "Broken") < 0, "those three are not on the shelf");
+	CHECK(ra >= 0 && au >= 0 && both >= 0 && plain >= 0 && two >= 0 && odd >= 0,
+	      "the books are named by folder: %d %d %d %d %d %d", ra, au, both, plain, two, odd);
+	if (ra < 0 || au < 0 || both < 0 || plain < 0 || two < 0 || odd < 0) { ml_free(&l); return; }
+
+	CHECK(l.albums[ra].book && l.albums[ra].n == 3, "a timed EPUB alone is a book of its audio: %d",
+	      l.albums[ra].n);
+	CHECK(!strcmp(track_path(&l, ra, 0), "Audiobooks/Read Along/Read Along.epub/OEBPS/Audio/00001-00001.mp4") &&
+	      !strcmp(track_path(&l, ra, 1), "Audiobooks/Read Along/Read Along.epub/OEBPS/Audio/00001-00002.mp4") &&
+	      !strcmp(track_path(&l, ra, 2), "Audiobooks/Read Along/Read Along.epub/OEBPS/Audio/00002-00001.mp4"),
+	      "in name order, as paths through the EPUB: %s, %s, %s",
+	      track_path(&l, ra, 0), track_path(&l, ra, 1), track_path(&l, ra, 2));
+	CHECK(l.albums[au].book && l.albums[au].n == 1, "filed under an author, the same: %d", l.albums[au].n);
+	{
+		int r;
+
+		for (r = 0; r < l.nartists; r++)
+			if (au >= l.artists[r].first && au < l.artists[r].first + l.artists[r].n) break;
+		CHECK(r < l.nartists && !strcmp(l.artists[r].name, "Some Author"),
+		      "its author's folder is its artist: %s", r < l.nartists ? l.artists[r].name : "");
+	}
+	CHECK(l.albums[both].n == 3 &&
+	      !strcmp(track_path(&l, both, 0), "Audiobooks/Both/Both.epub/OEBPS/Audio/00001-00001.mp4"),
+	      "audio beside a timed EPUB is left out, the EPUB's played: %d, %s",
+	      l.albums[both].n, track_path(&l, both, 0));
+	CHECK(l.albums[plain].n == 1 && !strcmp(track_path(&l, plain, 0), "Audiobooks/Plain/Plain 01.mp3"),
+	      "an untimed EPUB beside audio changes nothing: %d, %s", l.albums[plain].n, track_path(&l, plain, 0));
+	n = album_named(&l, "Broken Beside");
+	CHECK(n >= 0 && l.albums[n].n == 1 &&
+	      !strcmp(track_path(&l, n, 0), "Audiobooks/Broken Beside/Broken Beside 01.mp3"),
+	      "nor does a damaged one: %s", n >= 0 ? track_path(&l, n, 0) : "");
+	CHECK(l.albums[two].n == 1 &&
+	      !strcmp(track_path(&l, two, 0), "Audiobooks/Two/A.epub/OEBPS/Audio/00001-00001.mp4"),
+	      "two timed EPUBs in a folder: the first by name: %s", track_path(&l, two, 0));
+	CHECK(l.albums[odd].n == 1 && !strcmp(track_path(&l, odd, 0), "Audiobooks/Odd.epub/01 Odd.mp3"),
+	      "a folder named like an EPUB is a folder: %s", track_path(&l, odd, 0));
+
+	printf("which read-along book a track is in\n");
+	CHECK(ml_album_of(&l, "Audiobooks/Read Along/Read Along.epub/OEBPS/Audio/00002-00001.mp4") == ra,
+	      "a file inside the EPUB");
+	CHECK(ml_album_of(&l, "Audiobooks/Both/Both 01.mp3") == -1, "the audio left out of it is in none");
+
+	printf("a read-along book's covers\n");
+	ml_cover_base(c, &l, ra, img, sizeof img);
+	snprintf(want, sizeof want, "%s/Audiobooks/.media/Read Along", c);
+	CHECK(!strcmp(img, want), "kept beside the book's folder, not inside the EPUB: %s", img);
+	ml_cover_base(c, &l, au, img, sizeof img);
+	snprintf(want, sizeof want, "%s/Audiobooks/Some Author/.media/Second Book", c);
+	CHECK(!strcmp(img, want), "and under its author: %s", img);
+	snprintf(want, sizeof want, "%s/Audiobooks/Read Along/cover.jpg", c);
+	CHECK(ml_folder_image(c, &l, ra, img, sizeof img) && !strcmp(img, want),
+	      "a picture in the book's folder: %s", img);
+
+	printf("a read-along book's folder, as the transfer page asks\n");
+	snprintf(want, sizeof want, "%s/Audiobooks/Read Along", c);
+	CHECK(ml_read_along_in(want), "a timed EPUB in it");
+	snprintf(want, sizeof want, "%s/Audiobooks/Two", c);
+	CHECK(ml_read_along_in(want), "two of them");
+	snprintf(want, sizeof want, "%s/Audiobooks/Plain", c);
+	CHECK(!ml_read_along_in(want), "an untimed EPUB is not one");
+	snprintf(want, sizeof want, "%s/Audiobooks/Broken", c);
+	CHECK(!ml_read_along_in(want), "nor a damaged one");
+	snprintf(want, sizeof want, "%s/Audiobooks/Some Author", c);
+	CHECK(!ml_read_along_in(want), "nor an author's folder of books");
+	ml_free(&l);
+}
+
 int main(void)
 {
 	char cmd[300];
@@ -644,6 +866,7 @@ int main(void)
 	scan();
 	orders();
 	card();
+	read_along();
 
 	snprintf(cmd, sizeof cmd, "rm -rf '%s'", root);
 	if (system(cmd) != 0) { }

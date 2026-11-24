@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* See muselib.h. */
 #include "muselib.h"
+#include "epub.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -448,10 +449,19 @@ int ml_album_of(const ml_lib *l, const char *track)
 	if (!track || !track[0]) return -1;
 	n = dir_len(track);
 	for (i = 0; i < l->nalbums; i++) {
+		const ml_album *al = &l->albums[i];
 		const char *p;
 
-		if (l->albums[i].n <= 0) continue;
-		p = l->tracks[l->albums[i].first].path;
+		if (al->n <= 0) continue;
+		p = l->tracks[al->first].path;
+		/* A read-along book's files are anywhere inside its EPUB: the
+		 * EPUB's path and a slash */
+		if (al->read_along) {
+			const char *end = strchr(p + al->folder + 1, '/');
+
+			if (end && !strncmp(p, track, (size_t)(end - p) + 1)) return i;
+			continue;
+		}
 		/* The same length first: "Pixies/Doolittle" is a prefix of
 		 * "Pixies/Doolittle (Deluxe)", and they are two albums. */
 		if (dir_len(p) == n && !strncmp(p, track, n)) return i;
@@ -467,7 +477,7 @@ void ml_cover_base(const char *root, const ml_lib *l, int al, char *out, size_t 
 	out[0] = '\0';
 	if (al < 0 || al >= l->nalbums || l->albums[al].n <= 0) return;
 	p = l->tracks[l->albums[al].first].path;
-	d = dir_len(p);                         /* "Radiohead/The Bends" */
+	d = l->albums[al].folder;               /* "Radiohead/The Bends" */
 	for (cut = d; cut > 0 && p[cut - 1] != '/'; cut--) { }
 	/* p[0..cut) is the parent with its slash, p[cut..d) the album's name. */
 	snprintf(out, n, "%s/%.*s.media/%.*s", root, (int)cut, p,
@@ -506,10 +516,10 @@ static void names_free(names *l)
 	memset(l, 0, sizeof *l);
 }
 
-/* The subfolders and the audio files in `dir`, each sorted. Dot entries are
- * skipped: macOS leaves AppleDouble files beside every copied track, and they
- * carry the track's own extension. */
-static void list_dir(const char *dir, names *dirs, names *files)
+/* The subfolders, the audio files and the EPUBs in `dir`, each sorted, each
+ * NULL when not wanted. Dot entries are skipped: macOS leaves AppleDouble
+ * files beside every copied track, and they carry the track's own extension. */
+static void list_dir(const char *dir, names *dirs, names *files, names *epubs)
 {
 	DIR *d = opendir(dir);
 	struct dirent *e;
@@ -525,10 +535,14 @@ static void list_dir(const char *dir, names *dirs, names *files)
 		if (stat(full, &st) != 0) continue;
 		if (S_ISDIR(st.st_mode)) { if (dirs) names_add(dirs, e->d_name); }
 		else if (files && ml_is_audio(e->d_name)) names_add(files, e->d_name);
+		else if (epubs && S_ISREG(st.st_mode) && strrchr(e->d_name, '.') &&
+		         !strcasecmp(strrchr(e->d_name, '.'), ".epub"))
+			names_add(epubs, e->d_name);
 	}
 	closedir(d);
 	if (dirs)  qsort(dirs->v, (size_t)dirs->n, sizeof *dirs->v, cmp_name);
 	if (files) qsort(files->v, (size_t)files->n, sizeof *files->v, cmp_name);
+	if (epubs) qsort(epubs->v, (size_t)epubs->n, sizeof *epubs->v, cmp_name);
 }
 
 /* ---- the library ---------------------------------------------------------- */
@@ -547,24 +561,35 @@ static bool grow(void **v, int n, int *cap, size_t sz)
 	return true;
 }
 
-/* One album: `rel` is its folder relative to the root. */
-static void add_album(ml_lib *l, int *acap, int *tcap, bool book,
+/* How far each array has grown, across the folders one library is read from. */
+typedef struct { int a, t, r; } caps_t;
+
+/* One album: `rel` is its folder relative to the root, and `files` are
+ * relative to that - a read-along book's "Book.epub/OEBPS/Audio/00001.mp4",
+ * named by the last part. */
+static void add_album(ml_lib *l, int *acap, int *tcap, bool book, bool read_along,
                       const char *rel, const char *name, const names *files)
 {
+	const char **base;
 	ml_album *al;
 	size_t shared;
 	int i;
 
 	if (files->n == 0) return;
-	if (!grow((void **)&l->albums, l->nalbums, acap, sizeof *l->albums)) return;
+	if (!(base = malloc(sizeof *base * (size_t)files->n))) return;
+	if (!grow((void **)&l->albums, l->nalbums, acap, sizeof *l->albums)) { free(base); return; }
 	al = &l->albums[l->nalbums++];
 	snprintf(al->name, sizeof al->name, "%s", name);
 	al->book = book;
 	al->singles = false;
+	al->read_along = read_along;
+	al->folder = (int)strlen(rel);
 	al->first = l->ntracks;
 	al->n = 0;
+	for (i = 0; i < files->n; i++)
+		base[i] = strrchr(files->v[i], '/') ? strrchr(files->v[i], '/') + 1 : files->v[i];
 	/* Whatever every file starts with, left off all of them (#93) */
-	shared = ml_shared_prefix((const char *const *)files->v, files->n);
+	shared = ml_shared_prefix(base, files->n);
 	for (i = 0; i < files->n; i++) {
 		ml_track *t;
 
@@ -573,18 +598,76 @@ static void add_album(ml_lib *l, int *acap, int *tcap, bool book,
 		if (snprintf(t->path, sizeof t->path, "%s/%s", rel, files->v[i])
 		    >= (int)sizeof t->path)
 			continue;
-		ml_track_name_in(files->v[i], shared, t->name, sizeof t->name);
+		ml_track_name_in(base[i], shared, t->name, sizeof t->name);
 		l->ntracks++;
 		al->n++;
 	}
+	free(base);
 }
 
-/* How far each array has grown, across the folders one library is read from. */
-typedef struct { int a, t, r; } caps;
+/* A read-along book (#102): the first of a book's folder's EPUBs, by name,
+ * that opens and has media overlays and audio. Its audio files into `parts`,
+ * as "<the EPUB>/<the file inside it>" in name order. Storyteller names the
+ * files it writes in the order they play ("00001-00001.mp4", "00001-00002.mp4",
+ * then "00002-00001.mp4" for the audiobook's second file), so name order is
+ * play order, as it is for a folder of files; the manifest's order is not,
+ * Storyteller adding them all at once. False when no EPUB there is one. */
+static bool read_along_parts(const char *dir, const names *epubs, names *parts)
+{
+	int i, k;
+
+	for (i = 0; i < epubs->n; i++) {
+		char path[LIB_PATH * 2], part[LIB_PATH];
+		bool timed = false;
+		epub_book b;
+		epub *e;
+
+		snprintf(path, sizeof path, "%s/%s", dir, epubs->v[i]);
+		if (!(e = epub_open(path))) continue;
+		if (!epub_book_read(e, &b)) { epub_close(e); continue; }
+		for (k = 0; k < b.nchapters && !timed; k++) timed = b.chapters[k].overlay[0] != '\0';
+		for (k = 0; timed && k < b.naudio; k++)
+			if (snprintf(part, sizeof part, "%s/%s", epubs->v[i], b.audio[k]) < (int)sizeof part)
+				names_add(parts, part);
+		epub_book_free(&b);
+		epub_close(e);
+		if (parts->n) {
+			qsort(parts->v, (size_t)parts->n, sizeof *parts->v, cmp_name);
+			return true;
+		}
+	}
+	return false;
+}
+
+bool ml_read_along_in(const char *dir)
+{
+	names epubs = { 0 }, parts = { 0 };
+	bool found;
+
+	list_dir(dir, NULL, NULL, &epubs);
+	found = epubs.n && read_along_parts(dir, &epubs, &parts);
+	names_free(&epubs);
+	names_free(&parts);
+	return found;
+}
+
+/* A book's or an album's folder, `dir` on the card and `rel` in the library:
+ * its audio files, or a read-along book's when it is one */
+static void add_folder(ml_lib *l, caps_t *c, bool book, const char *dir, const char *rel,
+                       const char *name, const names *files, const names *epubs)
+{
+	names parts = { 0 };
+
+	if (book && epubs->n && read_along_parts(dir, epubs, &parts))
+		add_album(l, &c->a, &c->t, book, true, rel, name, &parts);
+	else
+		add_album(l, &c->a, &c->t, book, false, rel, name, files);
+	names_free(&parts);
+}
 
 /* `root` into `out`, after whatever is there already. Paths are `prefix/` and
  * then relative to `root`, or relative to it when `prefix` is empty. */
-static bool scan_into(ml_lib *out, caps *c, const char *root, const char *prefix,
+static bool scan_into(ml_lib *out, caps_t *c, const char *root, const char *prefix,
                       bool book)
 {
 	names top = { 0 };
@@ -593,36 +676,38 @@ static bool scan_into(ml_lib *out, caps *c, const char *root, const char *prefix
 
 	if (stat(root, &st) != 0 || !S_ISDIR(st.st_mode)) return false;
 
-	list_dir(root, &top, NULL);
+	list_dir(root, &top, NULL, NULL);
 	for (i = 0; i < top.n; i++) {
 		char dir[LIB_PATH * 2];
-		names sub = { 0 }, files = { 0 };
+		names sub = { 0 }, files = { 0 }, epubs = { 0 };
 		ml_artist *ar;
 		int j, before = out->nalbums;
 
 		char top_rel[LIB_PATH];
 
 		snprintf(dir, sizeof dir, "%s/%s", root, top.v[i]);
-		list_dir(dir, &sub, &files);
+		list_dir(dir, &sub, &files, book ? &epubs : NULL);
 		if (prefix[0]) snprintf(top_rel, sizeof top_rel, "%s/%s", prefix, top.v[i]);
 		else           snprintf(top_rel, sizeof top_rel, "%s", top.v[i]);
 
 		/* Music/<name>/<tracks>: its own artist, one album of the same name. */
-		add_album(out, &c->a, &c->t, book, top_rel, top.v[i], &files);
+		add_folder(out, c, book, dir, top_rel, top.v[i], &files, &epubs);
 		if (!book && out->nalbums > before && !strcmp(top.v[i], ML_SINGLES))
 			out->albums[before].singles = true;
 		for (j = 0; j < sub.n; j++) {
 			char adir[LIB_PATH * 2], rel[LIB_PATH];
-			names tracks = { 0 };
+			names tracks = { 0 }, inner = { 0 };
 
 			snprintf(adir, sizeof adir, "%s/%s", dir, sub.v[j]);
 			snprintf(rel, sizeof rel, "%s/%s", top_rel, sub.v[j]);
-			list_dir(adir, NULL, &tracks);
-			add_album(out, &c->a, &c->t, book, rel, sub.v[j], &tracks);
+			list_dir(adir, NULL, &tracks, book ? &inner : NULL);
+			add_folder(out, c, book, adir, rel, sub.v[j], &tracks, &inner);
 			names_free(&tracks);
+			names_free(&inner);
 		}
 		names_free(&sub);
 		names_free(&files);
+		names_free(&epubs);
 
 		if (out->nalbums == before) continue;          /* nothing to play */
 		if (!grow((void **)&out->artists, out->nartists, &c->r, sizeof *out->artists))
@@ -647,7 +732,7 @@ static bool scan_into(ml_lib *out, caps *c, const char *root, const char *prefix
 
 bool ml_scan(const char *root, ml_lib *out)
 {
-	caps c = { 0 };
+	caps_t c = { 0 };
 
 	memset(out, 0, sizeof *out);
 	return scan_into(out, &c, root, "", false);
@@ -656,7 +741,7 @@ bool ml_scan(const char *root, ml_lib *out)
 bool ml_scan_card(const char *card, ml_lib *out)
 {
 	char dir[LIB_PATH * 2];
-	caps c = { 0 };
+	caps_t c = { 0 };
 	bool music, books;
 
 	memset(out, 0, sizeof *out);
@@ -688,7 +773,7 @@ bool ml_folder_image(const char *root, const ml_lib *l, int al, char *out, size_
 
 	if (al < 0 || al >= l->nalbums || l->albums[al].n <= 0) return false;
 	p = l->tracks[l->albums[al].first].path;
-	snprintf(dir, sizeof dir, "%s/%.*s", root, (int)dir_len(p), p);
+	snprintf(dir, sizeof dir, "%s/%.*s", root, (int)l->albums[al].folder, p);
 	if (!(d = opendir(dir))) return false;
 	while ((e = readdir(d)) && !found) {
 		const char *dot = strrchr(e->d_name, '.');

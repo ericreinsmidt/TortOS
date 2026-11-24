@@ -280,6 +280,8 @@ static const char *package =
 	"    <item id=\"ov1\" href=\"smil/ch1.smil\" media-type=\"application/smil+xml\"/>\n"
 	"    <item id=\"ov2\" href=\"smil/ch2.smil\" media-type=\"application/smil+xml\"/>\n"
 	"    <item id=\"pic\" href=\"images/cover.jpg\" media-type=\"image/jpeg\" properties=\"cover-image\"/>\n"
+	"    <item id=\"a2\" href=\"audio/ch%202.m4a\" media-type=\"audio/mp4\"/>\n"
+	"    <item id=\"a1\" href=\"audio/ch%201.mp3\" media-type=\"audio/mpeg\"/>\n"
 	"  </manifest>\n"
 	"  <spine>\n"
 	"    <itemref idref=\"c1\"/>\n"
@@ -400,6 +402,10 @@ static void books(void)
 		      b.chapters[1].seconds);
 		CHECK(b.chapters[2].seconds == 0, "none given is 0: %.3f", b.chapters[2].seconds);
 	}
+	CHECK(b.naudio == 2, "two audio files, not the cover or the SMIL: %d", b.naudio);
+	if (b.naudio == 2)
+		CHECK(!strcmp(b.audio[0], "OEBPS/audio/ch 2.m4a") && !strcmp(b.audio[1], "OEBPS/audio/ch 1.mp3"),
+		      "in the manifest's order, from the package's folder: \"%s\", \"%s\"", b.audio[0], b.audio[1]);
 
 	printf("its overlays\n");
 	n = b.nchapters ? epub_overlay(e, &b.chapters[0], &pairs) : -1;
@@ -486,6 +492,7 @@ static void books(void)
 		e = epub_open(path_of("two.epub"));
 		CHECK(e && epub_book_read(e, &b) && !strcmp(b.cover, "pics/c.png") && b.nchapters == 1 &&
 		      !b.author[0], "an EPUB 2's cover, with the package at the top: \"%s\"", e ? b.cover : "");
+		CHECK(!e || (b.naudio == 0 && !b.audio), "a book with no audio has none: %d", e ? b.naudio : 0);
 		if (e) { epub_book_free(&b); epub_close(e); }
 	}
 	free(audio);

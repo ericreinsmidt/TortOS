@@ -57,6 +57,10 @@ typedef struct {
 	double seconds;     /* the whole book's media:duration, 0 when not given */
 	epub_chapter *chapters;
 	int nchapters;
+	/* Its audio files, every item in the manifest whose media-type is audio/
+	 * something, in the manifest's order */
+	char (*audio)[256];
+	int naudio;
 } epub_book;
 
 bool epub_book_read(epub *e, epub_book *out);

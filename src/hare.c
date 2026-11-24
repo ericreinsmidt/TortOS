@@ -936,12 +936,14 @@ static void route_list(httpd_req *r)
 				}
 			}
 			/* And an album's or a book's, for a folder in Music or
-			 * Audiobooks. An artist's folder has none, and shows none. */
+			 * Audiobooks, a read-along book's EPUB (#102) making one a
+			 * book's too. An artist's folder has none, and shows none. */
 			if (S_ISDIR(st.st_mode) && e->d_name[0] != '.' &&
 			    (!strncmp(req, "music", 5) || !strncmp(req, "books", 5))) {
 				char cover[XFER_PATH_MAX];
 
-				if (holds_songs(full)) {
+				if (holds_songs(full) ||
+				    (!strncmp(req, "books", 5) && ml_read_along_in(full))) {
 					JLIT(&j, ",\"album\":true");
 					if (album_cover(abs, req, e->d_name, cover, sizeof cover)) {
 						JLIT(&j, ",\"cover\":");

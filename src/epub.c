@@ -555,6 +555,13 @@ bool epub_book_read(epub *e, epub_book *out)
 			attr(&t, "id", it->id, sizeof it->id);
 			if (attr(&t, "href", v, sizeof v)) resolve(opf, v, it->href, sizeof it->href, NULL, 0);
 			attr(&t, "media-overlay", it->overlay, sizeof it->overlay);
+			if (it->href[0] && attr(&t, "media-type", v, sizeof v) && !strncmp(v, "audio/", 6)) {
+				char (*a)[256] = realloc(out->audio, (size_t)(out->naudio + 1) * sizeof *a);
+
+				if (!a) goto fail;
+				out->audio = a;
+				snprintf(out->audio[out->naudio++], sizeof *a, "%s", it->href);
+			}
 			/* properties is a list of words; cover-image is one of them */
 			if (attr(&t, "properties", v, sizeof v)) {
 				char *w, *save;
@@ -602,6 +609,7 @@ fail:
 void epub_book_free(epub_book *b)
 {
 	free(b->chapters);
+	free(b->audio);
 	memset(b, 0, sizeof *b);
 }
 

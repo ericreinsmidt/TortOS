@@ -26,8 +26,21 @@
  *                                      its own artist with one album
  *
  * Tracks sort by file name, which puts "01 ..." before "02 ..."; the number
- * is then taken off the name that is shown. Pure: directory reads and nothing
- * else, so tools/muselib-check.c can hand it a folder and look. */
+ * is then taken off the name that is shown.
+ *
+ * A READ-ALONG BOOK (#102) is the one thing read from inside a file: a book's
+ * folder in Audiobooks holding an EPUB 3 with media overlays and its audio in
+ * it, as Storyteller makes them. The EPUB is the book, its audio files its
+ * tracks, in name order, by paths running through it
+ * ("Audiobooks/Book/Book.epub/OEBPS/Audio/00001-00001.mp4": the .epub is a
+ * file, so no folder can have that path). Audio files beside it are left out,
+ * the overlays' timings being for its own. Only the package file is read, a
+ * few milliseconds a book, and only for a folder with an EPUB in it. An EPUB
+ * without overlays or audio, a damaged one, or one not in a book's folder of
+ * its own is not a book.
+ *
+ * Pure: directory reads and the EPUBs' package files, nothing else, so
+ * tools/muselib-check.c can hand it a folder and look. */
 
 typedef struct { char name[128]; char path[LIB_PATH]; } ml_track;
 /* `singles`: Music/Singles, the songs the launcher moved there from the top of
@@ -35,7 +48,17 @@ typedef struct { char name[128]; char path[LIB_PATH]; } ml_track;
  * 2026-10-05). An ordinary album in every way but one: it is no record, so
  * Album Art leaves it alone, and its cover is the one the launcher puts at
  * Music/.media/Singles.png. */
-typedef struct { char name[128]; int first, n; bool book, singles; } ml_album;  /* tracks[first..] */
+/* `read_along`: a book whose files are inside an EPUB in its folder (#102),
+ * their paths running through it. `folder`: how much of its tracks' paths is
+ * the album's own folder, "Audiobooks/Author/Book" of both
+ * "Audiobooks/Author/Book/01.mp3" and "Audiobooks/Author/Book/Book.epub/OEBPS/
+ * Audio/00001-00001.mp4". */
+typedef struct {
+	char name[128];
+	int first, n;                   /* tracks[first..] */
+	bool book, singles, read_along;
+	int folder;
+} ml_album;
 #define ML_SINGLES "Singles"
 typedef struct { char name[128]; int first, n; bool book; } ml_artist; /* albums[first..] */
 
@@ -56,6 +79,10 @@ bool ml_scan(const char *root, ml_lib *out);
  * "Audiobooks/..." - and so is everything built from them. False only when
  * neither folder is there. */
 bool ml_scan_card(const char *card, ml_lib *out);
+
+/* Whether the folder `dir` holds a read-along book's EPUB, as the scan would
+ * take it: for the transfer page, which shows a book's folder as one. */
+bool ml_read_along_in(const char *dir);
 
 /* How many albums of one kind: books, or music. */
 int ml_count(const ml_lib *l, bool books);

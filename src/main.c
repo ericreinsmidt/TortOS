@@ -43,6 +43,7 @@
 #include "musec.h"
 #include "museart.h"
 #include "muselib.h"
+#include "epub.h"
 #include "ss.h"
 #include "ssrun.h"
 #include "sys_menu.h"
@@ -511,13 +512,13 @@ static bool muse_kind_button(const app *a)
 	return true;
 }
 
-/* Where book `al`'s place is kept: the settings, under its folder. */
+/* Where book `al`'s place is kept: the settings, under its folder, which for
+ * a read-along book is the one its EPUB is in (#102) */
 static void book_key(int al, char *out, size_t n)
 {
-	const char *p = g_muse.tracks[g_muse.albums[al].first].path;
-	const char *slash = strrchr(p, '/');
+	const ml_album *b = &g_muse.albums[al];
 
-	snprintf(out, n, "book.%.*s", slash ? (int)(slash - p) : 0, p);
+	snprintf(out, n, "book.%.*s", b->folder, g_muse.tracks[b->first].path);
 }
 
 /* A BOOK'S NAMES (#103), for every book on the card, from its folders and
@@ -547,20 +548,51 @@ static void tag_put(char *out, size_t n, size_t *k, const char *s)
 	out[*k] = '\0';
 }
 
-/* Book `al`'s first file's tags: remembered when that file is as it was,
- * read and remembered when not. True when they were read just now. */
+/* A read-along book's EPUB on the card (#102), from its first file's path,
+ * which runs through it. False for any other album. */
+static bool read_along_epub(int al, char *out, size_t n)
+{
+	const ml_album *b = &g_muse.albums[al];
+	const char *p = g_muse.tracks[b->first].path, *end;
+
+	if (!b->read_along || !(end = strchr(p + b->folder + 1, '/'))) return false;
+	return snprintf(out, n, "%s/%.*s", g_muse_root, (int)(end - p), p) < (int)n;
+}
+
+/* A read-along book's names from its EPUB's package file, in the fields its
+ * files' tags would give them: the title as the album, the author as the
+ * artist, so ml_book_name takes them by the same rules */
+static void read_along_tags(const char *path, file_tags *t)
+{
+	epub *e = epub_open(path);
+	epub_book b;
+
+	if (!e) return;
+	if (epub_book_read(e, &b)) {
+		snprintf(t->album, sizeof t->album, "%s", b.title);
+		snprintf(t->artist, sizeof t->artist, "%s", b.author);
+		epub_book_free(&b);
+	}
+	epub_close(e);
+}
+
+/* Book `al`'s first file's tags, or a read-along book's names from its EPUB:
+ * remembered when that file is as it was, read and remembered when not. True
+ * when they were read just now. */
 static bool book_tags(int al, file_tags *t)
 {
-	const char *first = g_muse.tracks[g_muse.albums[al].first].path, *slash = strrchr(first, '/');
+	const ml_album *b = &g_muse.albums[al];
+	const char *first = g_muse.tracks[b->first].path;
 	char path[LIB_PATH * 2], key[LIB_PATH + 16], val[1024], kept[64], now[64];
 	struct stat st;
 	const char *p = val;
 	size_t k;
 
 	memset(t, 0, sizeof *t);
-	snprintf(path, sizeof path, "%s/%s", g_muse_root, first);
+	if (!read_along_epub(al, path, sizeof path))
+		snprintf(path, sizeof path, "%s/%s", g_muse_root, first);
 	if (stat(path, &st) != 0) return false;
-	snprintf(key, sizeof key, "booktags.%.*s", slash ? (int)(slash - first) : 0, first);
+	snprintf(key, sizeof key, "booktags.%.*s", b->folder, first);
 	snprintf(now, sizeof now, "%lld\t%lld", (long long)st.st_size, (long long)st.st_mtime);
 
 	/* The size and time it was kept with, then the four */
@@ -577,7 +609,8 @@ static bool book_tags(int al, file_tags *t)
 		return false;
 	}
 
-	tags_read(path, t);
+	if (b->read_along) read_along_tags(path, t);
+	else tags_read(path, t);
 	k = 0;
 	snprintf(kept, sizeof kept, "%lld", (long long)st.st_size);
 	tag_put(val, sizeof val, &k, kept);
@@ -619,10 +652,11 @@ static void book_names_find(void)
 		if (!b->book) continue;
 		books++;
 		if (book_tags(i, &t)) read++;
-		/* Audiobooks/<author>/<book>/<file>: filed under its author, whose
-		 * folder is the book's artist in the scan */
-		for (p = first; *p; p++) if (*p == '/') slashes++;
-		ml_book_name(b->name, slashes >= 3 ? g_muse.artists[muse_artist_of(i)].name : NULL,
+		/* Audiobooks/<author>/<book>: filed under its author, whose folder
+		 * is the book's artist in the scan. The folder's, not the file's,
+		 * which inside a read-along book's EPUB is further down (#102). */
+		for (p = first; p < first + b->folder; p++) if (*p == '/') slashes++;
+		ml_book_name(b->name, slashes >= 2 ? g_muse.artists[muse_artist_of(i)].name : NULL,
 		             &t, b->n, &g_book_names[i]);
 	}
 	fprintf(stderr, "scan: %-16s %d books named, %d read from their tags, in %u ms\n", "Lore",
@@ -760,10 +794,9 @@ static void muse_poll(void)
  * a place written before speeds existed still reads. */
 static void book_speed_key(int al, char *out, size_t n)
 {
-	const char *p = g_muse.tracks[g_muse.albums[al].first].path;
-	const char *slash = strrchr(p, '/');
+	const ml_album *b = &g_muse.albums[al];
 
-	snprintf(out, n, "bookspeed.%.*s", slash ? (int)(slash - p) : 0, p);
+	snprintf(out, n, "bookspeed.%.*s", b->folder, g_muse.tracks[b->first].path);
 }
 
 static double book_speed(int al)
@@ -5893,9 +5926,17 @@ static void muse_after_rename(const char *from, const char *to, bool tidied)
 	fl = strlen(frel);
 	/* A file renamed by hand: its track, and a book's place if it was there */
 	if (stat(to, &st) == 0 && !S_ISDIR(st.st_mode)) {
-		for (k = 0; k < g_muse.ntracks; k++)
-			if (!strcmp(g_muse.tracks[k].path, frel))
-				snprintf(g_muse.tracks[k].path, sizeof g_muse.tracks[k].path, "%s", trel);
+		for (k = 0; k < g_muse.ntracks; k++) {
+			ml_track *t = &g_muse.tracks[k];
+			char np[LIB_PATH];
+
+			if (!strcmp(t->path, frel))
+				snprintf(t->path, sizeof t->path, "%s", trel);
+			/* A read-along book's EPUB (#102): the files inside it */
+			else if (!strncmp(t->path, frel, fl) && t->path[fl] == '/' &&
+			         snprintf(np, sizeof np, "%s%s", trel, t->path + fl) < (int)sizeof np)
+				snprintf(t->path, sizeof t->path, "%s", np);
+		}
 		/* A rename names a sibling, so the folder is the same on both */
 		snprintf(cfrom, sizeof cfrom, "%.*s", (int)(fbase - frel), frel);
 		book_file_follows(cfrom, fbase + 1, tbase + 1);
@@ -9132,6 +9173,38 @@ static bool file_nonempty(const char *p)
 	return stat(p, &st) == 0 && st.st_size > 0;
 }
 
+/* A read-along book's cover (#102), copied out of its EPUB to where a cover
+ * is kept, `base` and its extension, the way the daemon copies out the one an
+ * audio file carries: COV_JPG or COV_PNG, or COV_NONE when its EPUB names
+ * none in either. Once, the copy then being on the card: a few milliseconds. */
+static int read_along_cover(int al, const char *base)
+{
+	char path[LIB_PATH * 2], out[LIB_PATH * 2 + 8], media[LIB_PATH * 2];
+	const char *dot, *slash;
+	int st = COV_NONE;
+	epub_book b;
+	epub *e;
+
+	if (!read_along_epub(al, path, sizeof path) || !(e = epub_open(path))) return COV_NONE;
+	if (epub_book_read(e, &b)) {
+		dot = strrchr(b.cover, '.');
+		if (dot && (!strcasecmp(dot, ".jpg") || !strcasecmp(dot, ".jpeg") || !strcasecmp(dot, ".png"))) {
+			bool png = !strcasecmp(dot, ".png");
+
+			/* The .media folder beside the book's, made if this is its first */
+			if ((slash = strrchr(base, '/'))) {
+				snprintf(media, sizeof media, "%.*s", (int)(slash - base), base);
+				mkdir(media, 0755);
+			}
+			snprintf(out, sizeof out, "%s.%s", base, png ? "png" : "jpg");
+			if (epub_extract(e, b.cover, out)) st = png ? COV_PNG : COV_JPG;
+		}
+		epub_book_free(&b);
+	}
+	epub_close(e);
+	return st;
+}
+
 /* Album `al`'s cover, when there is one on the card: true, with where in
  * `out`.
  *
@@ -9171,6 +9244,17 @@ static bool cover_file(int al, char *out, size_t n)
 	if (file_nonempty(out)) { c->st = COV_JPG; return true; }
 	snprintf(out, n, "%s.png", base);
 	if (file_nonempty(out)) { c->st = COV_PNG; return true; }
+	/* A read-along book's is in its EPUB, which the daemon does not open,
+	 * and failing that a picture in its folder (#102) */
+	if (g_muse.albums[al].read_along) {
+		c->st = read_along_cover(al, base);
+		if (c->st != COV_NONE) {
+			snprintf(out, n, "%s.%s", base, c->st == COV_PNG ? "png" : "jpg");
+			return true;
+		}
+		if (ml_folder_image(g_muse_root, &g_muse, al, out, n)) c->st = COV_FOLDER;
+		return c->st == COV_FOLDER;
+	}
 	if (musec_cover_ask(g_muse.tracks[g_muse.albums[al].first].path, base)) {
 		c->st = COV_ASKED;
 		c->asked_ms = now;
@@ -10360,12 +10444,14 @@ static int muse_artist_of(int al)
 	return ar;
 }
 
+/* Album `al`'s folder: its tracks' folder, or for a read-along book the one
+ * its EPUB is in (#102) */
 static void muse_album_dir(int al, char *out, size_t n)
 {
-	const char *p = g_muse.albums[al].n > 0 ? g_muse.tracks[g_muse.albums[al].first].path : "";
-	const char *slash = strrchr(p, '/');
+	const ml_album *b = &g_muse.albums[al];
 
-	snprintf(out, n, "%.*s", slash ? (int)(slash - p) : 0, p);
+	if (b->n <= 0) { out[0] = '\0'; return; }
+	snprintf(out, n, "%.*s", b->folder, g_muse.tracks[b->first].path);
 }
 
 /* Which albums Album Art asks about: every one with no cover on the card, or
@@ -12830,9 +12916,11 @@ static void muse_covers_settle(void)
 		snprintf(p, sizeof p, "%s.jpg", base);
 		if (file_nonempty(p)) continue;
 		snprintf(p, sizeof p, "%s.png", base);
-		if (!file_nonempty(p))
-			g_cov[i].st = ml_folder_image(g_muse_root, &g_muse, i, p, sizeof p)
-			            ? COV_FOLDER : COV_NONE;
+		if (file_nonempty(p)) continue;
+		if (g_muse.albums[i].read_along && (g_cov[i].st = read_along_cover(i, base)) != COV_NONE)
+			continue;
+		g_cov[i].st = ml_folder_image(g_muse_root, &g_muse, i, p, sizeof p)
+		            ? COV_FOLDER : COV_NONE;
 	}
 }
 
