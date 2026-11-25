@@ -477,7 +477,10 @@ R1 move by sentence, and past a chapter's first or last one into the chapter or
 file before or after; Left and Right seek; A pauses; B, or X again, goes back
 to Now Playing. A part of the book with no text, such as a spoken introduction,
 says "No text for this part". An EPUB with no narration is left off the shelf,
-and so is one whose audio is compressed inside it.
+and so is one whose audio is compressed inside it. It is tested with a book
+made by [Storyteller](https://storyteller-platform.dev/) at its default
+setting, which marks the text sentence by sentence and stores the audio as it
+is.
 
 **Tidy names** puts the names the shelf shows on the card itself. It is a
 button on Down To The Wire's and Over The Hare's page, in any folder inside

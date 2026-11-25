@@ -221,7 +221,7 @@ Put each book in its own folder in `Audiobooks/`, with an author's folder above 
 <details>
 <summary><b>Can I read along with a book?</b></summary>
 
-Yes, with a read-along book: an EPUB 3 that holds the book's text, its narration and the timing between them (a "media overlay"). Some publishers sell them, and [Storyteller](https://storyteller-platform.dev/) makes one from an ebook and its audiobook. Put the `.epub` in a folder of its own in `Audiobooks/`, like any other book, and it joins Lore's shelf with its own cover. While it plays, **X** on Now Playing opens the text: the words being read are bright, the rest dim, and the page turns by itself. L1 and R1 move a sentence back or on, Left and Right seek, A pauses, and B or X goes back. An ordinary ebook, with no narration inside, isn't shown.
+Yes, with a read-along book: an EPUB 3 that holds the book's text, its narration and the timing between them (a "media overlay"). Some publishers sell them, and [Storyteller](https://storyteller-platform.dev/) makes one from an ebook and its audiobook; TortOS is tested with a book it made at its default setting, marked sentence by sentence. Put the `.epub` in a folder of its own in `Audiobooks/`, like any other book, and it joins Lore's shelf with its own cover. While it plays, **X** on Now Playing opens the text: the words being read are bright, the rest dim, and the page turns by itself. L1 and R1 move a sentence back or on, Left and Right seek, A pauses, and B or X goes back. An ordinary ebook, with no narration inside, isn't shown.
 
 </details>
 
