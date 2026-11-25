@@ -702,8 +702,53 @@ typedef struct {
 	bool heading;
 	epub_mark *marks;
 	bool *waiting;     /* a mark whose first character has not come yet */
-	int nmarks;
+	int *wait;         /* which ones those are, and maybe some that no longer wait */
+	int nwait, wait_room;
 } words;
+
+/* A chapter's pairs by id, so an element finds its own without reading them
+ * all: a chapter marked word by word has thousands */
+typedef struct { const char *id; int pair; } by_id;
+
+static int by_id_cmp(const void *a, const void *b)
+{
+	const by_id *x = a, *y = b;
+	int c = strcmp(x->id, y->id);
+
+	return c ? c : x->pair - y->pair;
+}
+
+/* The first of the pairs with this id, in pair order, and how many */
+static int by_id_find(const by_id *ids, int n, const char *id, int *count)
+{
+	int lo = 0, hi = n, k;
+
+	while (lo < hi) {
+		int mid = lo + (hi - lo) / 2;
+
+		if (strcmp(ids[mid].id, id) < 0) lo = mid + 1;
+		else                             hi = mid;
+	}
+	for (k = lo; k < n && !strcmp(ids[k].id, id); k++) {}
+	*count = k - lo;
+	return lo;
+}
+
+static bool wait_for(words *w, int pair)
+{
+	if (w->waiting[pair]) return true;
+	if (w->nwait == w->wait_room) {
+		int room = w->wait_room ? w->wait_room * 2 : 16;
+		int *more = realloc(w->wait, (size_t)room * sizeof *more);
+
+		if (!more) return false;
+		w->wait = more;
+		w->wait_room = room;
+	}
+	w->wait[w->nwait++] = pair;
+	w->waiting[pair] = true;
+	return true;
+}
 
 /* One character, or the bytes of one: the owed space first, then any marks
  * waiting for their start begin here */
@@ -715,8 +760,12 @@ static bool put_char(words *w, const char *b, size_t n)
 	if (w->g.space && !w->g.fresh) w->g.s[w->g.n++] = ' ';
 	w->g.space = false;
 	w->g.fresh = false;
-	for (i = 0; i < w->nmarks; i++)
-		if (w->waiting[i]) { w->marks[i].from = (int)w->g.n; w->waiting[i] = false; }
+	for (i = 0; i < w->nwait; i++) {
+		int m = w->wait[i];
+
+		if (w->waiting[m]) { w->marks[m].from = (int)w->g.n; w->waiting[m] = false; }
+	}
+	w->nwait = 0;
 	memcpy(w->g.s + w->g.n, b, n);
 	w->g.n += n;
 	return true;
@@ -770,17 +819,22 @@ bool epub_text_read(epub *e, const epub_chapter *c, const epub_pair *pairs, int 
 	char *html, id[64];
 	const char *p;
 	words w;
-	int depth = 0, skip = 0, headings = 0, i;
+	by_id *ids = NULL;
+	int depth = 0, skip = 0, headings = 0, nids = 0, i;
 	xtok t;
 
 	memset(out, 0, sizeof *out);
 	memset(&w, 0, sizeof w);
 	if (!(html = epub_read(e, c->text, NULL))) return false;
-	w.nmarks = npairs;
 	w.marks = malloc((size_t)(npairs ? npairs : 1) * sizeof *w.marks);
 	w.waiting = calloc((size_t)(npairs ? npairs : 1), sizeof *w.waiting);
-	if (!w.marks || !w.waiting || !grow(&w.g, 256)) goto fail;
-	for (i = 0; i < npairs; i++) w.marks[i] = (epub_mark){ -1, -1 };
+	ids = malloc((size_t)(npairs ? npairs : 1) * sizeof *ids);
+	if (!w.marks || !w.waiting || !ids || !grow(&w.g, 256)) goto fail;
+	for (i = 0; i < npairs; i++) {
+		w.marks[i] = (epub_mark){ -1, -1 };
+		if (!strcmp(pairs[i].text, c->text)) ids[nids++] = (by_id){ pairs[i].id, i };
+	}
+	qsort(ids, (size_t)nids, sizeof *ids, by_id_cmp);
 	w.g.fresh = true;
 
 	for (p = html; xml_next(&p, &t);) {
@@ -811,12 +865,13 @@ bool epub_text_read(epub *e, const epub_chapter *c, const epub_pair *pairs, int 
 			}
 			if (t.empty) continue;
 			/* every pair naming this element's id, in this chapter */
-			if (attr(&t, "id", id, sizeof id))
-				for (i = 0; i < npairs; i++)
-					if (!strcmp(pairs[i].id, id) && !strcmp(pairs[i].text, c->text)) {
-						if (first < 0) first = i;
-						w.waiting[i] = true;
-					}
+			if (attr(&t, "id", id, sizeof id)) {
+				int n, at = by_id_find(ids, nids, id, &n);
+
+				if (n) first = ids[at].pair;
+				for (i = at; i < at + n; i++)
+					if (!wait_for(&w, ids[i].pair)) goto fail;
+			}
 			if (depth < (int)(sizeof stack / sizeof stack[0])) {
 				stack[depth].name = t.name;
 				stack[depth].nlen = t.nlen;
@@ -835,12 +890,16 @@ bool epub_text_read(epub *e, const epub_chapter *c, const epub_pair *pairs, int 
 			for (; depth > i; depth--) {
 				int m = stack[depth - 1].mark;
 
+				int n, at;
+
 				if (m < 0) continue;
-				for (k = m; k < npairs; k++)
-					if (!strcmp(pairs[k].id, pairs[m].id) && !strcmp(pairs[k].text, c->text)) {
-						if (w.waiting[k]) { w.marks[k].from = (int)w.g.n; w.waiting[k] = false; }
-						w.marks[k].to = (int)w.g.n;
-					}
+				at = by_id_find(ids, nids, pairs[m].id, &n);
+				for (k = at; k < at + n; k++) {
+					int pair = ids[k].pair;
+
+					if (w.waiting[pair]) { w.marks[pair].from = (int)w.g.n; w.waiting[pair] = false; }
+					w.marks[pair].to = (int)w.g.n;
+				}
 			}
 		}
 		if (is_block(&t)) {
@@ -853,6 +912,8 @@ bool epub_text_read(epub *e, const epub_chapter *c, const epub_pair *pairs, int 
 	w.g.s[w.g.n] = '\0';
 	free(html);
 	free(w.waiting);
+	free(w.wait);
+	free(ids);
 	out->text = w.g.s;
 	out->paras = w.paras;
 	out->nparas = w.nparas;
@@ -864,6 +925,8 @@ fail:
 	free(w.paras);
 	free(w.marks);
 	free(w.waiting);
+	free(w.wait);
+	free(ids);
 	return false;
 }
 

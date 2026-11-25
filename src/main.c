@@ -10052,7 +10052,15 @@ static int rd_piece_at(const char *audio, double at, int hint, int *page)
 		if (at >= p->from && at < rd_end(p->to)) cur = i;
 		else if (rd_end(p->to) <= at && g_rd.text.marks[i].from >= 0) last = i;
 	}
-	if (cur >= 0 && g_rd.text.marks[cur].from >= 0) {
+	/* A piece being read that the text has no place for, as when a book's
+	 * timings name a word its text does not have: the same as nothing being
+	 * read, so the page stays with the last words that were found */
+	if (cur >= 0 && g_rd.text.marks[cur].from < 0) {
+		for (i = cur - 1, last = -1; i >= 0 && last < 0; i--)
+			if (g_rd.text.marks[i].from >= 0 && !strcmp(g_rd.pairs[i].audio, audio)) last = i;
+		cur = -1;
+	}
+	if (cur >= 0) {
 		const epub_mark *m = &g_rd.text.marks[cur];
 		double len = rd_end(g_rd.pairs[cur].to) - g_rd.pairs[cur].from;
 		double k = len > 0 && len < 1e9 ? (at - g_rd.pairs[cur].from) / len : 0;
