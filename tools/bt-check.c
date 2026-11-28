@@ -235,6 +235,14 @@ static void rows_are_shaped_like_the_others(void)
 	ck(!strcmp(r[0].value, "off"), "the toggle says off");
 	ck(!strcmp(bt_menu_footer(&u), "A: turn on"),
 	   "and the footer says how to fix it");
+
+	/* Off at boot, so no adapter: the switch starts the stack now, and the
+	 * footer no longer says it waits for the next boot. */
+	u.state = BT_NO_ADAPTER;
+	n = bt_menu_build(&u, r, 16, 7);
+	ck(!strcmp(r[0].value, "off"), "with no adapter the toggle says off");
+	ck(!strcmp(bt_menu_footer(&u), "A: turn on"),
+	   "with no adapter the footer promises now, not the next boot");
 }
 
 /* The sweep DELETES FILES, so it is checked against a tree built here rather

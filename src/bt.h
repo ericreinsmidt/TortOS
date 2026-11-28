@@ -107,6 +107,13 @@ bool bt_power(bool on);
 bool bt_up(void);
 void bt_down(void);
 
+/* Tell launch.sh's reconnect loop that Bluetooth has been turned on, after
+ * bt_up: with Bluetooth off at boot the loop sleeps on a named pipe
+ * (bt_park, launch.sh), and until it runs nothing publishes a headset for the
+ * sound to go to. Opening the pipe wakes it; no process is started. With the
+ * loop already running there is nobody on the pipe and this does nothing. */
+void bt_loop_wake(void);
+
 bool bt_disconnect(const char *mac);
 /* Disconnect every connected bonded device but `keep`, and return how many.
  * For the Bluetooth screen, where connecting a headset means choosing it. */

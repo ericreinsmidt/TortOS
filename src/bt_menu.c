@@ -9,10 +9,11 @@ const char *bt_menu_footer(const bt_ui *u)
 {
 	if (!u) return "";
 	if (u->note[0]) return u->note;
-	/* No adapter means the stack was never started, which only launch.sh can
-	 * do and only at boot. A toggle is still worth offering - it saves the
-	 * preference - but it must not promise anything for right now. */
-	if (u->state == BT_NO_ADAPTER)  return "A: turn on at the next boot";
+	/* No adapter means Bluetooth was off at boot and the stack never started.
+	 * The switch starts it now (bt_up) and wakes launch.sh's reconnect loop,
+	 * so it is the same promise as with the adapter powered off. It said "at
+	 * the next boot" from the days when only launch.sh could start the stack. */
+	if (u->state == BT_NO_ADAPTER)  return "A: turn on";
 	if (u->state == BT_POWERED_OFF) return "A: turn on";
 	if (u->scanning)                return "Searching...";
 	if (u->n == 0)                  return "Y: search";
@@ -37,13 +38,15 @@ int bt_menu_build(const bt_ui *u, menu_row *out, int max, int visible)
 	/* The toggle first, the way the Wi-Fi screen leads with its own. Without
 	 * it there was no way to turn the radio off at all from the device.
 	 *
-	 * Live even with no adapter, because it still does something there: it
-	 * saves the preference launch.sh reads at the next boot, which is the
-	 * only thing that can start the stack. Drawn quiet while the footer said
-	 * to press it would have been the screen contradicting itself. */
+	 * Live even with no adapter, because it does something there: it starts
+	 * the stack and saves the preference launch.sh reads at the next boot.
+	 * Drawn quiet while the footer said to press it would have been the
+	 * screen contradicting itself. */
+	/* "off" with no adapter too: that is Bluetooth off since boot, and the
+	 * switch turns it on like any other off. It said "no adapter", which read
+	 * as a fault. */
 	out[nrows++] = (menu_row){ "Bluetooth",
-	                           u->state == BT_NO_ADAPTER ? "no adapter"
-	                           : u->state == BT_READY ? "on" : "off",
+	                           u->state == BT_READY ? "on" : "off",
 	                           true };
 
 	for (i = u->top; i < u->n && nrows < max - 2 && i < u->top + visible; i++)

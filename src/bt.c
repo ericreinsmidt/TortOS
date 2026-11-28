@@ -579,6 +579,15 @@ void bt_down(void)
 	run(argv, out, sizeof out, 15);
 }
 
+void bt_loop_wake(void)
+{
+	/* Non-blocking: with no reader waiting the open fails (ENXIO) and there
+	 * is nothing to wake. The open itself is the message; nothing is written. */
+	int fd = open("/tmp/tortos_bton", O_WRONLY | O_NONBLOCK);
+
+	if (fd >= 0) close(fd);
+}
+
 bool bt_disconnect(const char *mac)
 {
 	char out[512];
@@ -689,6 +698,7 @@ int  bt_mark_connected_now(bt_device *l, int n) { (void)l; (void)n; return 0; }
 bool bt_power(bool on) { (void)on; return false; }
 bool bt_up(void) { return false; }
 void bt_down(void) { }
+void bt_loop_wake(void) { }
 bool bt_disconnect(const char *m) { (void)m; return false; }
 int  bt_disconnect_others(const char *k) { (void)k; return 0; }
 bool bt_forget(const char *m) { (void)m; return false; }

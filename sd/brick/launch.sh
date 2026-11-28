@@ -109,8 +109,9 @@ wifi_on() {
 }
 
 # Bluetooth at boot, when it was left on: the system's script brings it up
-# (the modules, dbus, the chip attached, bluetoothd, bluealsa), then the
-# reconnect loop below. Off needs nothing: the radio is off from power-on.
+# (the modules, dbus, the chip attached, bluetoothd, bluealsa), and bt_loop
+# goes on to the reconnect loop below. Off needs nothing: the radio is off
+# from power-on.
 bt_on() {
 	/etc/init.d/bluetooth start > /dev/null 2>&1 || {
 		echo "bt: Bluetooth did not come up" >> "$LOG"
@@ -122,7 +123,6 @@ bt_on() {
 	# file at their next open (ALSA_CONFIG_PATH, above)
 	command -v bt_write_asoundrc > /dev/null && bt_write_asoundrc
 	sleep 3          # let both profiles register with BlueZ before any connect
-	bt_reconnect
 }
 
 # Whether bluealsa has an A2DP stream for this address yet. The link comes up
@@ -143,13 +143,20 @@ bt_a2dp_ready() {
 # Trusted devices with a key only, from bluetoothd's own /var/lib/bluetooth/
 # <adapter>/. Judge success by `info`, never by the return of `connect`:
 # bluetoothctl reports Failed for a2dp even when the link came up.
+#
+# It returns when there is no adapter: Bluetooth off at boot, or turned off
+# from the menu since. bt_loop waits there for it to be turned on.
 bt_reconnect() {
+	[ -e /sys/class/bluetooth/hci0 ] || return 0
 	adapter=$(hciconfig hci0 2> /dev/null | sed -n 's/.*BD Address: \([0-9A-F:]*\).*/\1/p')
 	[ -n "$adapter" ] || return 0
 	latest=
 	prev_links=
 	soon=0
 	while :; do
+		# Turned off from the menu: nowhere for the sound to go, and nothing
+		# to do until it is turned on again.
+		[ -e /sys/class/bluetooth/hci0 ] || { rm -f /tmp/tortos_btsink; return 0; }
 		connected=
 		bonds=
 		for d in /var/lib/bluetooth/"$adapter"/*:*; do
@@ -247,10 +254,38 @@ bt_reconnect() {
 		while [ $n -lt $wait ] && [ ! -e /tmp/tortos_btpass ]; do
 			sleep 1
 			n=$((n + 1))
+			[ -e /sys/class/bluetooth/hci0 ] || break     # turned off
 			[ $((n % 2)) -eq 0 ] &&
 				[ "$(hcitool con 2> /dev/null)" != "$cons" ] && break
 		done
 		rm -f /tmp/tortos_btpass
+	done
+}
+
+# Wait, asleep, until the menu turns Bluetooth on. A named pipe, and this
+# blocks opening it until TortOS opens the other end (bt_loop_wake, bt.c),
+# which it does once its switch has brought the stack up. Nothing is polled:
+# a Brick with Bluetooth off pays for this with one sleeping shell.
+bt_park() {
+	[ -p /tmp/tortos_bton ] || { rm -f /tmp/tortos_bton; mkfifo /tmp/tortos_bton; }
+	# Without the pipe the read below would fail at once, and bt_loop spin.
+	[ -p /tmp/tortos_bton ] || return 1
+	read _ < /tmp/tortos_bton
+	return 0
+}
+
+# The one reconnect loop, for as long as the Brick is up, whether Bluetooth
+# was on at boot or is turned on from the menu later. It was started only at
+# boot and only when Bluetooth had been left on, so a headset paired after
+# turning Bluetooth on from the menu said Connected and played nothing: no
+# loop, no /tmp/tortos_btsink, the sound on the speaker until a restart
+# (reported by SkyWalker541, seen on the Brick 2026-11-28).
+bt_loop() {
+	[ "$BLUETOOTH" = 1 ] && bt_on
+	while :; do
+		bt_reconnect
+		bt_park || return
+		sleep 3      # as bt_on waits: both profiles registered before a connect
 	done
 }
 
@@ -274,9 +309,11 @@ radios_after_splash() {
 		i=$((i + 1))
 	done
 	[ "$WIFI" = 1 ] && wifi_on &
-	[ "$BLUETOOTH" = 1 ] && bt_on &
+	[ "$BLUETOOTH" = 1 ] && bt_loop &
 }
 { [ "$WIFI" = 1 ] || [ "$BLUETOOTH" = 1 ]; } && radios_after_splash &
+# Off at boot: nothing to load, so no waiting on the splash, only on the menu.
+if [ "$BLUETOOTH" != 1 ]; then bt_loop & fi
 
 # Running already? By the pid file and /proc, rather than pidof's walk of
 # every process. A pid reused after a crash is caught by the name.

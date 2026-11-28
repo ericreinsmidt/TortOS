@@ -7042,6 +7042,10 @@ static void bt_screen(app *a)
 					if (want && u.state == BT_NO_ADAPTER)
 						bt_asoundrc(P_ROOT, P_USERDATA);
 					bt_power(want);
+					/* And the reconnect loop, asleep since a boot with
+					 * Bluetooth off: without it a headset connects and the
+					 * sound stays on the speaker. */
+					if (want && u.state == BT_NO_ADAPTER) bt_loop_wake();
 					if (!want) bt_down();
 					snprintf(u.note, sizeof u.note, "%s", want ? "On" : "Off");
 				}
