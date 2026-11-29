@@ -4,7 +4,14 @@
 
 #include <stdbool.h>
 
-#define CFG_MAX_SYSTEMS 16   /* eleven shipped, plus Favorites and Muse; 12 was exact */
+/* How many systems systems.cfg may name, and the shelf's slots: those and the
+ * three shelves TortOS adds itself, Favorites, Lore and Muse, which have a
+ * slot each whatever the file holds. It was 16 for all of them together, sized
+ * for the eleven shipped, so a card with systems added lost Muse at fifteen
+ * and Favorites at sixteen, with nothing said. Everything walks to the count,
+ * so the eleven shipped cost what they did; only these tables are longer. */
+#define CFG_MAX_LISTED  30
+#define CFG_MAX_SYSTEMS (CFG_MAX_LISTED + 3)
 #define CFG_STR 256
 
 typedef struct {

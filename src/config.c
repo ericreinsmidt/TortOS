@@ -34,17 +34,21 @@ static int split(char *line, char *fields[], int n)
 /* sys|display name|rom folder|core|tag|card|RRGGBB|extensions */
 bool cfg_load_systems(const char *path, systems_cfg *out)
 {
-	memset(out, 0, sizeof *out);
+	/* The count, and each slot as it is filled, not the whole table: nothing
+	 * reads past the count, and clearing all of it would write more at every
+	 * scan the longer the table is. */
+	out->count = 0;
 	FILE *f = fopen(path, "r");
 	if (!f) return false;
 	char line[1024];
-	while (fgets(line, sizeof line, f) && out->count < CFG_MAX_SYSTEMS) {
+	while (fgets(line, sizeof line, f) && out->count < CFG_MAX_LISTED) {
 		strip(line);
 		if (!line[0] || line[0] == '#') continue;
 		char *fld[9] = { 0 };
 		int n = split(line, fld, 9);
 		if (n < 5 || strcmp(fld[0], "sys") != 0) continue;
 		system_cfg *s = &out->systems[out->count];
+		memset(s, 0, sizeof *s);
 		snprintf(s->name, CFG_STR, "%s", fld[1]);
 		snprintf(s->folder, CFG_STR, "%s", fld[2]);
 		snprintf(s->core, CFG_STR, "%s", fld[3]);
