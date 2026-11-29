@@ -5716,6 +5716,12 @@ static void hare_head(char *out, size_t n, const char *addr, const char *pin)
 	snprintf(out, n, "%s\nPIN %s", addr, pin);
 }
 
+/* The status rows, and under a rule what to do with the address: a player
+ * looked for the device in File Explorer, as nothing on the screen said the
+ * address goes in a browser. A footer, as the Bluetooth and Wi-Fi screens
+ * have, and short enough to sit still: "Open the address in a web browser"
+ * was wider than the panel and scrolled. */
+#define HARE_ROWS 5
 static int hare_rows(menu_row *out, const char *who, const char *moved,
                      const char *now)
 {
@@ -5727,7 +5733,9 @@ static int hare_rows(menu_row *out, const char *who, const char *moved,
 	 * "1.2 GB / 413.5 MB". */
 	out[1] = (menu_row){ "In / out", moved, false };
 	out[2] = (menu_row){ "Now",      now,   false };
-	return 3;
+	out[3] = MENU_RULE;
+	out[4] = MENU_NOTE("Open in a web browser");
+	return HARE_ROWS;
 }
 
 /* One frame of it, for the shot harness. The rows come from the same
@@ -5736,7 +5744,7 @@ static int hare_rows(menu_row *out, const char *who, const char *moved,
 void hare_preview(app *a, const char *addr, const char *pin, const char *who,
                   const char *moved, const char *now)
 {
-	menu_row rows[3];
+	menu_row rows[HARE_ROWS];
 	char head[192];
 	int n = hare_rows(rows, who, moved, now);
 
@@ -6012,7 +6020,7 @@ static void xfer_screen_over(app *a, bool over_cable)
 {
 	char       ssid[WIFI_SSID_MAX], ip[64];
 	char       addr[96], pinbuf[32], who[64], moved[64], head[192];
-	menu_row   rows[3];
+	menu_row   rows[HARE_ROWS];
 	hare_stats st;
 	unsigned long long total_in = 0, total_out = 0;
 	bool       done = false;
@@ -6294,7 +6302,7 @@ static void xfer_screen_over(app *a, bool over_cable)
 			snprintf(ask, sizeof ask, "Update to %s?", g_wu_offer.version);
 			menu_draw(a, ask, confirm, 7, wu_sel, menu_std_width(a), MENU_ACCENT);
 		} else {
-			menu_draw(a, head, rows, 3, -1, menu_std_width(a), MENU_ACCENT);
+			menu_draw(a, head, rows, HARE_ROWS, -1, menu_std_width(a), MENU_ACCENT);
 		}
 		plat_draw_osd(a->r);
 		plat_present();
