@@ -329,9 +329,9 @@ Sound can come out of four places, and TortOS picks in a fixed order:
 **a USB-C headphone adapter, then wired headphones, then Bluetooth, then the
 speaker.**
 
-The adapter is the Pixel 2's, whose USB-C port takes one the moment it is
-plugged in; the Brick's port does not. Bluetooth is the Brick's; the Pixel 2
-has none.
+The adapter works on both: the USB-C port takes one the moment it is plugged
+in. The Brick's power button lights green while one is in. Bluetooth is the
+Brick's; the Pixel 2 has none.
 
 A cable wins outright, in every setting. Someone who physically plugged
 something in has said what they want more plainly than any menu can, and a

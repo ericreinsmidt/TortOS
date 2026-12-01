@@ -423,6 +423,32 @@ struct pl_ctl_elem_value {
 #define PL_CTL_ELEM_READ   _IOWR('U', 0x12, struct pl_ctl_elem_value)
 #define PL_CTL_ELEM_WRITE  _IOWR('U', 0x13, struct pl_ctl_elem_value)
 
+/* And for making a control, as the Pixel 2's side does: the integer case of
+ * the info struct, its union at full size for the same reason, and the TLV
+ * header alone, since the request number holds the header's size and not the
+ * data's. */
+struct pl_ctl_elem_info {
+	struct pl_ctl_elem_id id;
+	int           type;
+	unsigned int  access;
+	unsigned int  count;
+	int           owner;
+	union {
+		struct { long min, max, step; } integer;
+		unsigned char reserved[128];
+	} value;
+	unsigned char reserved[64];
+};
+struct pl_ctl_tlv {
+	unsigned int numid;
+	unsigned int length;
+	unsigned int tlv[];
+};
+#define PL_CTL_ELEM_INFO   _IOWR('U', 0x11, struct pl_ctl_elem_info)
+#define PL_CTL_ELEM_ADD    _IOWR('U', 0x17, struct pl_ctl_elem_info)
+#define PL_CTL_TLV_WRITE   _IOWR('U', 0x1b, struct pl_ctl_tlv)
+#define PL_CTL_ELEM_UNLOCK _IOW('U', 0x15, struct pl_ctl_elem_id)
+
 #define GAIN_CTL     "digital volume"
 #define GAIN_RAW_MAX 63          /* 0 is loudest, 63 quietest */
 
@@ -562,6 +588,93 @@ static int ctl_io(const char *name, long *val, int write)
 	if (ioctl(mixer_fd, PL_CTL_ELEM_READ, &v) < 0) return -1;
 	*val = v.value.integer.value[0];
 	return 0;
+}
+
+/* A USB-C DAC's volume, as on the Pixel 2: a software one, "USB Playback
+ * Volume" on this card, which plastron's ALSA config puts in front of the DAC
+ * (its pcm.usb), with the DAC's own control set to full by the system when it
+ * appears. The DAC's own comes and goes with it; this one is always here, so
+ * it is written with every level, the codec's too, and plugging a DAC in needs
+ * nothing re-applied.
+ *
+ * The Pixel's numbers, so a level is as loud through the same DAC on either:
+ * 0-255 over -95.625 to 0 dB, 0.375 dB a step, 0 silence, and its window, set
+ * by ear there with Apple's adapter. Not inverted, unlike this codec's own
+ * controls. Diatom's Brick port writes the same control with the same numbers.
+ * Change one, change the other, and asound.conf's min_dB with them. */
+#define USB_CTL        "USB Playback Volume"
+#define USB_RAW_MAX    255
+#define USB_DB_MIN     (-9562)   /* hundredths of a dB, as alsa-lib rounds -95.625 */
+#define USB_DB_STEP    37        /* and 0.375 */
+#define USB_ATT_TOP    11
+#define USB_ATT_BOTTOM 188
+
+/* Both channels: one written alone reads as a balance problem. */
+static void usb_write(long raw)
+{
+	struct pl_ctl_elem_value v;
+
+	if (mixer_fd < 0) return;
+	memset(&v, 0, sizeof v);
+	v.id.iface = 2;                                 /* SNDRV_CTL_ELEM_IFACE_MIXER */
+	snprintf((char *)v.id.name, sizeof v.id.name, "%s", USB_CTL);
+	v.value.integer.value[0] = raw;
+	v.value.integer.value[1] = raw;
+	if (ioctl(mixer_fd, PL_CTL_ELEM_WRITE, &v) < 0)
+		fprintf(stderr, "settings: mixer rejected '%s' = %ld\n", USB_CTL, raw);
+}
+
+/* Silence at level 0 and with the mute switch down, as for the codec. */
+static long usb_raw(int v, bool cut)
+{
+	return cut ? 0
+	     : USB_RAW_MAX - aout_level_to_raw(v, VOL_MAX, USB_ATT_TOP, USB_ATT_BOTTOM);
+}
+
+/* alsa-lib makes the USB control itself the first time something plays
+ * through a DAC, at 0 dB, the loudest there is, and whoever made it is the
+ * only one who may write it while they have it open (seen on the Brick
+ * 2026-11-30: a second handle was refused). Made here first, before Muse or a
+ * game can play, it is kept as it is, at the player's level. It has to be the
+ * shape alsa-lib checks for, or it is replaced: two channels, 0-255, and a dB
+ * scale. A control added by hand stays until the next boot, so a restart finds
+ * it there. Unlocked, as this holds the card open for good and Diatom writes
+ * the level during a game. */
+static void usb_volume_create(void)
+{
+	struct pl_ctl_elem_info info;
+	unsigned int tlv[6];
+
+	if (mixer_fd < 0) return;
+	memset(&info, 0, sizeof info);
+	info.id.iface = 2;                              /* SNDRV_CTL_ELEM_IFACE_MIXER */
+	snprintf((char *)info.id.name, sizeof info.id.name, "%s", USB_CTL);
+	if (ioctl(mixer_fd, PL_CTL_ELEM_INFO, &info) == 0) return;
+	info.type   = 2;                                /* SNDRV_CTL_ELEM_TYPE_INTEGER */
+	/* The dB scale readable as well as writable: this kernel doesn't mark
+	 * it readable once written, as newer ones do, and alsa-lib's softvol
+	 * removes a control whose scale it can't read and adds its own, at
+	 * full level and locked to whichever player has the DAC open. */
+	info.access = 0x3 | 0x30;                       /* READWRITE, TLV_READWRITE */
+	info.count  = 2;
+	info.owner  = 1;                                /* one element, on adding */
+	info.value.integer.max = USB_RAW_MAX;
+	if (ioctl(mixer_fd, PL_CTL_ELEM_ADD, &info) < 0) {
+		fprintf(stderr, "settings: could not add '%s'\n", USB_CTL);
+		return;
+	}
+	tlv[0] = info.id.numid;
+	tlv[1] = 4 * sizeof tlv[0];
+	tlv[2] = 1;                                     /* SNDRV_CTL_TLVT_DB_SCALE */
+	tlv[3] = 2 * sizeof tlv[0];
+	tlv[4] = (unsigned int)USB_DB_MIN;
+	tlv[5] = USB_DB_STEP;
+	if (ioctl(mixer_fd, PL_CTL_TLV_WRITE, tlv) < 0)
+		fprintf(stderr, "settings: no dB scale for '%s'\n", USB_CTL);
+	if (ioctl(mixer_fd, PL_CTL_ELEM_UNLOCK, &info.id) < 0)
+		fprintf(stderr, "settings: could not unlock '%s'\n", USB_CTL);
+	/* Added at 0, silence: the middle until a level is known. */
+	usb_write(usb_raw(VOL_MAX / 2, false));
 }
 
 /* Every nudge of the rocker lands here, including while a game is running, so
@@ -717,6 +830,8 @@ static void apply_volume(int v)
 	ctl_io(GAIN_CTL, &raw, 1);
 	ctl_io(HP_CTL, &quiet, 1);
 	ctl_io(SPEAKER_CTL, &on, 1);
+	/* And a USB-C DAC, which the switch mutes with the rest */
+	usb_write(usb_raw(v, cut));
 }
 
 /* Re-apply if the plug went in or came out since the last time.
@@ -728,10 +843,15 @@ static void apply_volume(int v)
  * nothing unless the state actually changed. */
 bool plat_headphones_present(void) { return jack_present() != 0; }
 
-/* The Brick's port can play through a USB-C DAC once it is a host, but nothing
- * on the board tells it a device is plugged in, and switching it to host by
- * hand risks supplying power into a charger: not worth a board. 2026-10-05. */
-bool plat_usb_audio_present(void) { return false; }
+/* The codec is card 0, so a card 1 that has a USB id is a USB-C DAC, as on the
+ * Pixel 2: plastron's usbrole makes the port a host when the power chip says
+ * something that wants power is plugged in, and its kernel keeps the port's
+ * 5 V from anything else, a charger above all, which is what held this back
+ * until 2026-11-30. */
+bool plat_usb_audio_present(void)
+{
+	return access("/proc/asound/card1/usbid", F_OK) == 0;
+}
 
 /* Files over the USB cable while a computer has the Brick on it, Down To The
  * Wire as on the Pixel 2, and over Wi-Fi by Over The Hare otherwise. A
@@ -945,6 +1065,7 @@ void plat_settings_init(void)
 	if (mixer_fd < 0) fprintf(stderr, "settings: no /dev/snd/controlC0\n");
 	if (disp_fd  < 0) fprintf(stderr, "settings: no /dev/disp\n");
 	mixer_defaults();
+	usb_volume_create();
 	if (jack_fd < 0) input_scan();
 	if (jack_fd < 0) fprintf(stderr, "settings: no headphone jack input node; "
 	                                 "volume will use the speaker ladder\n");
