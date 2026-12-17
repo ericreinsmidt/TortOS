@@ -301,6 +301,183 @@ static bool mp4(FILE *f, off_t size, file_tags *t)
 	return true;
 }
 
+/* ---- FLAC, Ogg Vorbis, Opus: Vorbis comments -------------------------- */
+
+/* Where the comments are read from: a stretch of the file, as a FLAC keeps
+ * them, or one packet of an Ogg stream, which is cut into segments of up to
+ * 255 bytes and spread over pages, each with its own header to step over.
+ * A comment can be a whole cover picture, so nothing is held but the names. */
+typedef struct {
+	FILE *f;
+	bool ogg;
+	off_t left;                    /* FLAC: what is left of the block */
+	unsigned char seg[255];        /* Ogg: this page's segments */
+	int nseg, iseg, pages;
+	int in_seg;                    /* what is left of the segment being read */
+	bool ended;                    /* the packet's last segment has been read */
+} vc_src;
+
+/* The next page's header, its segments ready to be read */
+static bool ogg_page(vc_src *s)
+{
+	unsigned char h[27];
+
+	if (s->pages++ > 8192) return false;
+	if (fread(h, 1, 27, s->f) != 27 || memcmp(h, "OggS", 4) || h[4] != 0) return false;
+	s->nseg = h[26];
+	s->iseg = 0;
+	return fread(s->seg, 1, (size_t)s->nseg, s->f) == (size_t)s->nseg;
+}
+
+/* `n` bytes into `out`, or past them when it is NULL. False when the block or
+ * the packet ends first. */
+static bool vc_get(vc_src *s, unsigned char *out, size_t n)
+{
+	if (!s->ogg) {
+		if ((off_t)n > s->left) return false;
+		s->left -= (off_t)n;
+		return out ? fread(out, 1, n, s->f) == n : !fseeko(s->f, (off_t)n, SEEK_CUR);
+	}
+	while (n) {
+		size_t take;
+
+		if (!s->in_seg) {
+			if (s->ended) return false;
+			if (s->iseg == s->nseg && !ogg_page(s)) return false;
+			if (s->iseg == s->nseg) continue;                  /* a page with nothing in it */
+			s->in_seg = s->seg[s->iseg++];
+			/* A segment short of 255 is its packet's last */
+			if (s->in_seg < 255) s->ended = true;
+			if (!s->in_seg) continue;
+		}
+		take = n < (size_t)s->in_seg ? n : (size_t)s->in_seg;
+		if (out ? fread(out, 1, take, s->f) != take : fseeko(s->f, (off_t)take, SEEK_CUR) != 0)
+			return false;
+		if (out) out += take;
+		s->in_seg -= (int)take;
+		n -= take;
+	}
+	return true;
+}
+
+/* To the start of the Ogg stream's next packet */
+static bool ogg_next_packet(vc_src *s)
+{
+	while (!s->ended || s->in_seg) {
+		if (s->in_seg) {
+			if (fseeko(s->f, s->in_seg, SEEK_CUR)) return false;
+			s->in_seg = 0;
+			continue;
+		}
+		if (s->iseg == s->nseg && !ogg_page(s)) return false;
+		if (s->iseg == s->nseg) continue;
+		s->in_seg = s->seg[s->iseg++];
+		if (s->in_seg < 255) s->ended = true;
+	}
+	s->ended = false;
+	return true;
+}
+
+static uint32_t le32(const unsigned char *b)
+{
+	return (uint32_t)b[3] << 24 | (uint32_t)b[2] << 16 | (uint32_t)b[1] << 8 | b[0];
+}
+
+/* Whether a comment's name, the `len` bytes before its "=", is `want`. Names
+ * are in any case. */
+static bool vc_named(const unsigned char *name, size_t len, const char *want)
+{
+	size_t i;
+
+	if (strlen(want) != len) return false;
+	for (i = 0; i < len; i++) {
+		unsigned char c = name[i];
+
+		if (c >= 'a' && c <= 'z') c = (unsigned char)(c - 32);
+		if (c != (unsigned char)want[i]) return false;
+	}
+	return true;
+}
+
+/* The comments themselves, the same in all three: the writer's name, how
+ * many there are, then each as its length and "NAME=value" in UTF-8. The
+ * first of each name is kept, as with the other formats. */
+static bool vorbis_comments(vc_src *s, file_tags *t)
+{
+	static const char *const names[] = { "TITLE", "ARTIST", "ALBUM", "ALBUMARTIST", "ALBUM ARTIST" };
+	char *fields[] = { t->title, t->artist, t->album, t->album_artist, t->album_artist };
+	unsigned char b[4], text[TEXT_MAX];
+	uint32_t count, i;
+
+	if (!vc_get(s, b, 4) || !vc_get(s, NULL, le32(b)) || !vc_get(s, b, 4)) return false;
+	count = le32(b);
+	for (i = 0; i < count && i < 4096; i++) {
+		size_t len, want, eq, k;
+
+		if (!vc_get(s, b, 4)) break;
+		len = le32(b);
+		want = len > TEXT_MAX ? TEXT_MAX : len;
+		if (!vc_get(s, text, want) || !vc_get(s, NULL, len - want)) break;
+		for (eq = 0; eq < want && text[eq] != '='; eq++) { }
+		if (eq == want) continue;
+		for (k = 0; k < 5; k++)
+			if (vc_named(text, eq, names[k]) && !fields[k][0])
+				put_utf8(fields[k], sizeof t->title, text + eq + 1, want - eq - 1);
+		if (vc_named(text, eq, "TRACKNUMBER") || vc_named(text, eq, "DISCNUMBER")) {
+			int *num = text[0] == 'T' || text[0] == 't' ? &t->track : &t->disc;
+			char digits[32];
+
+			put_utf8(digits, sizeof digits, text + eq + 1, want - eq - 1);
+			if (!*num) *num = leading_number(digits);
+		}
+	}
+	return true;
+}
+
+/* A FLAC: "fLaC", then blocks, each a byte of what it is (the top bit on the
+ * last), three of its length, and that much. The comments are block 4. */
+static bool flac(FILE *f, off_t size, file_tags *t)
+{
+	unsigned char h[4];
+	off_t at = 4;
+	int guard = 0;
+
+	if (fseeko(f, 0, SEEK_SET) || fread(h, 1, 4, f) != 4 || memcmp(h, "fLaC", 4)) return false;
+	while (guard++ < 1024 && at + 4 <= size) {
+		off_t len;
+
+		if (fseeko(f, at, SEEK_SET) || fread(h, 1, 4, f) != 4) break;
+		len = (off_t)h[1] << 16 | (off_t)h[2] << 8 | h[3];
+		if (at + 4 + len > size) break;
+		if ((h[0] & 127) == 4) {
+			vc_src s = { .f = f, .left = len };
+
+			vorbis_comments(&s, t);
+			break;
+		}
+		if (h[0] & 128) break;
+		at += 4 + len;
+	}
+	return true;
+}
+
+/* An Ogg stream of Vorbis or Opus: the first packet says which, and the
+ * second is the comments, after "\3vorbis" or "OpusTags" */
+static bool ogg(FILE *f, file_tags *t)
+{
+	vc_src s = { .f = f, .ogg = true };
+	unsigned char b[8];
+	bool opus;
+
+	if (fseeko(f, 0, SEEK_SET) || !ogg_page(&s) || !vc_get(&s, b, 8)) return false;
+	opus = !memcmp(b, "OpusHead", 8);
+	if (!opus && memcmp(b, "\1vorbis", 7)) return false;
+	if (!ogg_next_packet(&s) || !vc_get(&s, b, opus ? 8 : 7)) return true;
+	if (memcmp(b, opus ? "OpusTags" : "\3vorbis", opus ? 8 : 7)) return true;
+	vorbis_comments(&s, t);
+	return true;
+}
+
 bool tags_read(const char *path, file_tags *out)
 {
 	struct stat st;
@@ -317,6 +494,11 @@ bool tags_read(const char *path, file_tags *out)
 	if (!ok) {
 		memset(out, 0, sizeof *out);
 		ok = mp4(f, st.st_size, out);
+	}
+	if (!ok) {
+		memset(out, 0, sizeof *out);
+		ok = flac(f, st.st_size, out) || ogg(f, out);
+		if (!ok) memset(out, 0, sizeof *out);
 	}
 	fclose(f);
 	return ok;
