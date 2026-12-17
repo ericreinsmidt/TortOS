@@ -10550,6 +10550,96 @@ static muse_exit muse_now_screen(app *a)
 
 /* The album the queue is on, and the row its track sits at. -1 when nothing
  * is loaded, or when what is loaded is not on the card any more. */
+/* AN ALBUM IN ITS OWN ORDER (#114): by disc and track when its tags give one,
+ * see ml_tag_order. Settled here, the first time an album is shown or played
+ * after a scan, and never by the scan: boot reads no tag and asks the database
+ * nothing, and an album nobody opens costs nothing at all. Everything else
+ * finds a track by its path, and the player keeps the list it was handed, so
+ * moving an album's tracks under either is safe.
+ *
+ * What the tags said is remembered in the card's database beside a mark made
+ * of every file's name, size and time, so the files are opened once: when the
+ * album is new, or one of them has changed. Books play in name order, as the
+ * README says, and Singles is no album, its songs' numbers being other
+ * albums'. */
+static unsigned long long order_mark(unsigned long long h, const void *p, size_t n)
+{
+	const unsigned char *b = p;
+
+	while (n--) h = (h ^ *b++) * 1099511628211ULL;        /* FNV-1a */
+	return h;
+}
+
+static void album_settle_order(int al)
+{
+	unsigned long long mark = 14695981039346656037ULL;
+	unsigned t0 = plat_now_ms();
+	char key[LIB_PATH + 16], hex[32], *val = NULL;
+	int *disc = NULL, *track = NULL, i, n, read = 0;
+	bool known = false, taken;
+	size_t cap, k;
+	ml_album *b;
+
+	if (al < 0 || al >= g_muse.nalbums) return;
+	b = &g_muse.albums[al];
+	if (b->ordered) return;
+	b->ordered = true;
+	if (b->book || b->singles || b->n < 2) return;
+	n = b->n;
+	cap = (size_t)n * 12 + 32;                 /* " 65535.65535" a file */
+	disc = calloc((size_t)n, sizeof *disc);
+	track = calloc((size_t)n, sizeof *track);
+	val = malloc(cap);
+	if (!disc || !track || !val) goto out;
+
+	for (i = 0; i < n; i++) {
+		const char *rel = g_muse.tracks[b->first + i].path;
+		char path[LIB_PATH * 2];
+		struct stat st;
+		long long is[2];
+
+		snprintf(path, sizeof path, "%s/%s", g_muse_root, rel);
+		if (stat(path, &st) != 0) goto out;            /* gone: as the scan left it */
+		is[0] = (long long)st.st_size;
+		is[1] = (long long)st.st_mtime;
+		mark = order_mark(mark, rel, strlen(rel) + 1);
+		mark = order_mark(mark, is, sizeof is);
+	}
+	snprintf(hex, sizeof hex, "%016llx", mark);
+	snprintf(key, sizeof key, "albumorder.%.*s", b->folder, g_muse.tracks[b->first].path);
+	db_get_str(db_lib(), key, val, cap, "");
+	if (!strncmp(val, hex, 16)) {
+		const char *p = val + 16;
+		int used;
+
+		for (i = 0; i < n && sscanf(p, " %d.%d%n", &disc[i], &track[i], &used) == 2; i++)
+			p += used;
+		known = i == n && !*p;
+	}
+	if (!known) {
+		k = (size_t)snprintf(val, cap, "%s", hex);
+		for (i = 0; i < n; i++) {
+			char path[LIB_PATH * 2];
+			file_tags t;
+
+			snprintf(path, sizeof path, "%s/%s", g_muse_root, g_muse.tracks[b->first + i].path);
+			tags_read(path, &t);
+			disc[i] = t.disc;
+			track[i] = t.track;
+			if (k < cap) k += (size_t)snprintf(val + k, cap - k, " %d.%d", disc[i], track[i]);
+		}
+		read = n;
+		if (k < cap) db_set_str(db_lib(), key, val);
+	}
+	taken = ml_album_tag_order(&g_muse, al, disc, track);
+	fprintf(stderr, "muse: %s in %s order, %d of %d files' tags read, in %u ms\n", b->name,
+	        taken ? "its tags'" : "name", read, n, plat_now_ms() - t0);
+out:
+	free(disc);
+	free(track);
+	free(val);
+}
+
 static int muse_playing_album(int *row)
 {
 	const char *t = musec_track(musec_now()->index);
@@ -10596,6 +10686,7 @@ static muse_exit muse_tracks(app *a, int album, bool now)
 	const ml_book_names *bn;
 
 	if (album < 0 || album >= g_muse.nalbums || g_muse.nartists == 0) return MUSE_BACK;
+	album_settle_order(album);            /* before a row or a list is made of it */
 	al = &g_muse.albums[album];
 	art = muse_artist_of(album);
 	bn = book_names(album);
@@ -10757,6 +10848,7 @@ static void muse_restore(bool books)
 	if (!*track || (al = ml_album_of(&g_muse, track)) < 0) return;
 	b = &g_muse.albums[al];
 	if (b->book != books) return;
+	album_settle_order(al);               /* the list cued below is in it */
 	if (books) {
 		if (!g_book_done || g_book_done[al]) return;
 		start = book_place(al, &at);

@@ -866,6 +866,131 @@ static void read_along(void)
 	ml_free(&l);
 }
 
+/* An album's files after ml_tag_order, as one string to compare */
+static void order_case(const char *what, const char *const *names_in, const int *disc,
+                       const int *track, int n, bool taken, const char *want)
+{
+	char *files[16], got[512] = "";
+	bool used;
+	int i;
+
+	for (i = 0; i < n; i++) files[i] = (char *)names_in[i];
+	used = ml_tag_order(files, disc, track, n);
+	for (i = 0; i < n; i++) {
+		if (i) strcat(got, " ");
+		strcat(got, files[i]);
+	}
+	CHECK(used == taken, "%s: the tags' order %s taken", what, used ? "was" : "was not");
+	CHECK(!strcmp(got, want), "%s: got \"%s\", wanted \"%s\"", what, got, want);
+}
+
+/* An album in its tags' order, or in its names' (#114) */
+static void tag_order(void)
+{
+	static const char *const five[] = { "a", "b", "c", "d", "e" };
+	static const int none[5] = { 0 };
+
+	printf("an album's order from its tags\n");
+	{
+		const int track[] = { 3, 1, 5, 2, 4 };
+		const int disc[]  = { 1, 1, 1, 1, 1 };
+
+		order_case("every file numbered", five, disc, track, 5, true, "b d a e c");
+		order_case("numbered, no disc given", five, none, track, 5, true, "b d a e c");
+	}
+	{
+		const int track[] = { 1, 2, 1, 2, 3 };
+		const int disc[]  = { 2, 2, 1, 1, 1 };
+		const int some[]  = { 2, 2, 0, 0, 0 };
+
+		order_case("two discs", five, disc, track, 5, true, "c d e a b");
+		order_case("a disc given only on the second", five, some, track, 5, true, "c d e a b");
+	}
+	{
+		const int track[] = { 1, 2, 3, 4, 5 };
+
+		order_case("already in order", five, none, track, 5, true, "a b c d e");
+	}
+	{
+		const int track[] = { 3, 1, 0, 2, 4 };
+
+		order_case("one file with no number", five, none, track, 5, false, "a b c d e");
+		order_case("no file with a number", five, none, none, 5, false, "a b c d e");
+	}
+	{
+		const int track[] = { 3, 1, 3, 2, 4 };
+		const int disc[]  = { 1, 1, 2, 1, 1 };
+		const int twice[] = { 1, 1, 0, 1, 1 };
+
+		order_case("a number on two discs", five, disc, track, 5, true, "b d a e c");
+		order_case("a number twice on one disc", five, twice, track, 5, false, "a b c d e");
+		order_case("a number twice, no discs", five, none, track, 5, false, "a b c d e");
+	}
+	{
+		const int track[] = { 7 };
+
+		order_case("one file", five, none, track, 1, true, "a");
+		order_case("no files", five, none, none, 0, false, "");
+	}
+}
+
+/* The same through a library: the tracks themselves move, names and all,
+ * and no other album's do */
+static void album_tag_order(void)
+{
+	static const char *const files[] = { "a.mp3", "b.mp3", "c.mp3" };
+	const int none[] = { 0, 0, 0 }, track[] = { 2, 3, 1 }, twice[] = { 2, 2, 1 };
+	ml_lib l;
+	int al = -1, other = -1, i;
+	char got[64] = "";
+
+	printf("an album's tracks moved into its tags' order\n");
+	dir("order");
+	dir("order/Artist");
+	dir("order/Artist/Album");
+	dir("order/Artist/Other");
+	for (i = 0; i < 3; i++) {
+		char rel[128];
+
+		snprintf(rel, sizeof rel, "order/Artist/Album/%s", files[i]);
+		touch(rel);
+		snprintf(rel, sizeof rel, "order/Artist/Other/%s", files[i]);
+		touch(rel);
+	}
+	{
+		char at[512];
+
+		snprintf(at, sizeof at, "%s/order", root);
+		CHECK(ml_scan(at, &l), "the folder scans");
+	}
+	for (i = 0; i < l.nalbums; i++) {
+		if (!strcmp(l.albums[i].name, "Album")) al = i;
+		if (!strcmp(l.albums[i].name, "Other")) other = i;
+	}
+	CHECK(al >= 0 && other >= 0 && l.albums[al].n == 3, "both albums are there");
+	if (al < 0 || other < 0 || l.albums[al].n != 3) { ml_free(&l); return; }
+	CHECK(!l.albums[al].ordered, "a scanned album is not yet settled");
+
+	CHECK(!ml_album_tag_order(&l, al, none, twice), "a repeated number moves nothing");
+	CHECK(!strcmp(l.tracks[l.albums[al].first].name, "a"), "name order is kept");
+
+	CHECK(ml_album_tag_order(&l, al, none, track), "a numbered album takes its order");
+	for (i = 0; i < 3; i++) {
+		const ml_track *t = &l.tracks[l.albums[al].first + i];
+
+		strcat(got, t->name);
+		CHECK(strstr(t->path, "Album/") && strstr(t->path, t->name),
+		      "a track's path moved with its name: %s, %s", t->name, t->path);
+	}
+	CHECK(!strcmp(got, "cab"), "the tracks are c, a, b: got \"%s\"", got);
+	CHECK(!strcmp(l.tracks[l.albums[other].first].name, "a") &&
+	      !strcmp(l.tracks[l.albums[other].first + 2].name, "c"),
+	      "the album beside it is as it was");
+	CHECK(!ml_album_tag_order(&l, -1, none, track) && !ml_album_tag_order(&l, l.nalbums, none, track),
+	      "no such album moves nothing");
+	ml_free(&l);
+}
+
 int main(void)
 {
 	char cmd[300];
@@ -879,6 +1004,8 @@ int main(void)
 	book_names();
 	scan();
 	orders();
+	tag_order();
+	album_tag_order();
 	card();
 	read_along();
 

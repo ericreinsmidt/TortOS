@@ -131,6 +131,26 @@ static void ilst_item(buf *ilst, const char *type, const char *s)
 	free(item.b);
 }
 
+/* A track's or a disc's number as an MP4 keeps it: binary, after two bytes of
+ * nothing, with how many there are behind it */
+static void ilst_number(buf *ilst, const char *type, int number, int of)
+{
+	buf data = { 0 }, item = { 0 };
+	unsigned char b[8] = { 0, 0, (unsigned char)(number >> 8), (unsigned char)number,
+	                       (unsigned char)(of >> 8), (unsigned char)of, 0, 0 };
+
+	put_be32(&data, 0);            /* binary */
+	put_be32(&data, 0);            /* locale */
+	put(&data, b, type[0] == 't' ? 8 : 6);
+	atom(&item, "data", &data);
+	atom(ilst, type, &item);
+	free(data.b);
+	free(item.b);
+}
+
+/* What the next mp4_file is given for its track and its disc, 0 for none */
+static int mp4_track, mp4_disc;
+
 /* An M4B: ftyp, then moov (with udta/meta/ilst) before or after the audio.
  * `big` writes the audio's atom with a 64-bit size, as long books need. */
 static void mp4_file(const char *name, bool tags_first, bool big, const char *title,
@@ -146,6 +166,8 @@ static void mp4_file(const char *name, bool tags_first, bool big, const char *ti
 	if (artist) ilst_item(&ilst, "\251ART", artist);
 	if (album) ilst_item(&ilst, "\251alb", album);
 	if (aartist) ilst_item(&ilst, "aART", aartist);
+	if (mp4_track) ilst_number(&ilst, "trkn", mp4_track, 12);
+	if (mp4_disc) ilst_number(&ilst, "disk", mp4_disc, 2);
 	put_be32(&meta, 0);                                  /* meta is a full box */
 	zeros(&hdlr, 24);
 	atom(&meta, "hdlr", &hdlr);
@@ -384,6 +406,86 @@ static void mp4s(void)
 	      "no names where the file has none");
 }
 
+/* Where a song sits in its album (#114) */
+static void numbers(void)
+{
+	file_tags t;
+
+	printf("MP3, a track and a disc, plain and as \"3/12\"\n");
+	{
+		buf fr = { 0 };
+
+		text(&fr, 3, "TALB", "The Bends");
+		text(&fr, 3, "TRCK", "3/12");
+		text(&fr, 3, "TPOS", "2");
+		id3_file("numbered.mp3", 3, &fr, 500, 0);
+		CHECK(read_back("numbered.mp3", &t), "a numbered MP3 has tags");
+		CHECK(t.track == 3, "\"3/12\" is track 3, was %d", t.track);
+		CHECK(t.disc == 2, "\"2\" is disc 2, was %d", t.disc);
+		SAME(album, "The Bends", "beside its numbers");
+		free(fr.b);
+	}
+
+	printf("MP3, ID3v2.4 in UTF-8 and ID3v2.2's three letters, with a zero in front\n");
+	{
+		buf fr = { 0 }, old = { 0 };
+		const char wide[] = "\xff\xfe" "1\0" "1\0";          /* "11" in UTF-16 */
+
+		id3_frame(&fr, 4, "TRCK", 3, "07", 2);
+		id3_frame(&fr, 4, "TPOS", 1, wide, sizeof wide - 1);
+		id3_file("v24n.mp3", 4, &fr, 500, 0);
+		CHECK(read_back("v24n.mp3", &t), "a v2.4 tag reads");
+		CHECK(t.track == 7, "\"07\" is track 7, was %d", t.track);
+		CHECK(t.disc == 11, "a UTF-16 \"11\" is disc 11, was %d", t.disc);
+
+		text(&old, 2, "TRK", "12/12");
+		text(&old, 2, "TPA", "1/2");
+		id3_file("v22n.mp3", 2, &old, 500, 0);
+		CHECK(read_back("v22n.mp3", &t), "a v2.2 tag reads");
+		CHECK(t.track == 12 && t.disc == 1, "v2.2: track %d, disc %d, wanted 12 and 1",
+		      t.track, t.disc);
+		free(fr.b);
+		free(old.b);
+	}
+
+	printf("MP3, no number, and text that isn't one\n");
+	{
+		buf fr = { 0 }, odd = { 0 };
+
+		text(&fr, 3, "TIT2", "Planet Telex");
+		id3_file("unnumbered.mp3", 3, &fr, 500, 0);
+		CHECK(read_back("unnumbered.mp3", &t), "an unnumbered MP3 has tags");
+		CHECK(t.track == 0 && t.disc == 0, "no number is 0: track %d, disc %d", t.track, t.disc);
+
+		text(&odd, 3, "TRCK", "A1");
+		text(&odd, 3, "TPOS", "99999999999999999999");
+		id3_file("odd.mp3", 3, &odd, 500, 0);
+		CHECK(read_back("odd.mp3", &t), "an oddly numbered MP3 has tags");
+		CHECK(t.track == 0, "\"A1\" is no number, was %d", t.track);
+		CHECK(t.disc == 0, "a number too long to be one is none, was %d", t.disc);
+		free(fr.b);
+		free(odd.b);
+	}
+
+	printf("M4A, a track and a disc, and neither\n");
+	mp4_track = 9;
+	mp4_disc = 2;
+	mp4_file("numbered.m4a", true, false, "Sulk", NULL, "The Bends", NULL);
+	CHECK(read_back("numbered.m4a", &t), "a numbered M4A has tags");
+	CHECK(t.track == 9 && t.disc == 2, "M4A: track %d, disc %d, wanted 9 and 2", t.track, t.disc);
+	SAME(title, "Sulk", "beside its numbers");
+	mp4_track = 300;
+	mp4_disc = 0;
+	mp4_file("long.m4a", false, false, NULL, NULL, "A Long Album", NULL);
+	CHECK(read_back("long.m4a", &t), "an M4A with moov last has tags");
+	CHECK(t.track == 300 && t.disc == 0, "M4A: track %d, disc %d, wanted 300 and 0",
+	      t.track, t.disc);
+	mp4_track = 0;
+	mp4_file("plain.m4a", true, false, "Sulk", NULL, NULL, NULL);
+	CHECK(read_back("plain.m4a", &t), "an unnumbered M4A has tags");
+	CHECK(t.track == 0 && t.disc == 0, "no number is 0: track %d, disc %d", t.track, t.disc);
+}
+
 static void damaged(void)
 {
 	file_tags t;
@@ -436,6 +538,7 @@ int main(void)
 	printf("tags: a book's names from its first file\n");
 	mp3s();
 	mp4s();
+	numbers();
 	damaged();
 
 	snprintf(cmd, sizeof cmd, "rm -rf '%s'", root);

@@ -4,6 +4,7 @@
 #include "epub.h"
 
 #include <ctype.h>
+#include <stddef.h>
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -545,6 +546,71 @@ static void list_dir(const char *dir, names *dirs, names *files, names *epubs)
 	if (epubs) qsort(epubs->v, (size_t)epubs->n, sizeof *epubs->v, cmp_name);
 }
 
+/* ---- an album's own order (#114) ----------------------------------------- */
+
+/* A file as the album order compares it: its disc, its track, and where it
+ * stood by name, which is how the file is found again afterwards */
+typedef struct { int disc, track, at; } album_key;
+
+static int by_disc_and_track(const void *a, const void *b)
+{
+	const album_key *x = a, *y = b;
+
+	if (x->disc != y->disc) return x->disc - y->disc;
+	return x->track - y->track;
+}
+
+bool ml_tag_order(char **files, const int *disc, const int *track, int n)
+{
+	album_key *k;
+	char **was;
+	int i;
+
+	if (n < 1) return false;
+	for (i = 0; i < n; i++)
+		if (track[i] <= 0) return false;
+	k = malloc(sizeof *k * (size_t)n);
+	was = malloc(sizeof *was * (size_t)n);
+	if (!k || !was) { free(k); free(was); return false; }
+	for (i = 0; i < n; i++) {
+		k[i].disc  = disc[i] > 0 ? disc[i] : 1;
+		k[i].track = track[i];
+		k[i].at    = i;
+		was[i]     = files[i];
+	}
+	qsort(k, (size_t)n, sizeof *k, by_disc_and_track);
+	for (i = 1; i < n; i++)
+		if (k[i].disc == k[i - 1].disc && k[i].track == k[i - 1].track) break;
+	if (i < n) { free(k); free(was); return false; }      /* two files, one number */
+	for (i = 0; i < n; i++) files[i] = was[k[i].at];
+	free(k);
+	free(was);
+	return true;
+}
+
+bool ml_album_tag_order(ml_lib *l, int al, const int *disc, const int *track)
+{
+	ml_track *first, *was;
+	char **paths;
+	bool taken;
+	int i, n;
+
+	if (al < 0 || al >= l->nalbums || (n = l->albums[al].n) < 1) return false;
+	first = &l->tracks[l->albums[al].first];
+	paths = malloc(sizeof *paths * (size_t)n);
+	was = malloc(sizeof *was * (size_t)n);
+	if (!paths || !was) { free(paths); free(was); return false; }
+	memcpy(was, first, sizeof *was * (size_t)n);
+	for (i = 0; i < n; i++) paths[i] = was[i].path;
+	taken = ml_tag_order(paths, disc, track, n);
+	/* Each path points into `was`, at the track it came from */
+	for (i = 0; taken && i < n; i++)
+		first[i] = *(ml_track *)(void *)(paths[i] - offsetof(ml_track, path));
+	free(paths);
+	free(was);
+	return taken;
+}
+
 /* ---- the library ---------------------------------------------------------- */
 
 static bool grow(void **v, int n, int *cap, size_t sz)
@@ -582,6 +648,7 @@ static void add_album(ml_lib *l, int *acap, int *tcap, bool book, bool read_alon
 	snprintf(al->name, sizeof al->name, "%s", name);
 	al->book = book;
 	al->singles = false;
+	al->ordered = false;
 	al->read_along = read_along;
 	al->folder = (int)strlen(rel);
 	al->first = l->ntracks;

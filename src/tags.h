@@ -20,6 +20,9 @@
  * tools/tags-check.c can hand it files it builds. */
 typedef struct {
 	char title[128], artist[128], album[128], album_artist[128];
+	/* Where the file sits in its album (#114): its track number and the disc
+	 * it is on, 0 where the file doesn't say. "3/12" is 3. */
+	int track, disc;
 } file_tags;
 
 bool tags_read(const char *path, file_tags *out);

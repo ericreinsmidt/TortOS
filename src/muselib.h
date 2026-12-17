@@ -53,10 +53,13 @@ typedef struct { char name[128]; char path[LIB_PATH]; } ml_track;
  * the album's own folder, "Audiobooks/Author/Book" of both
  * "Audiobooks/Author/Book/01.mp3" and "Audiobooks/Author/Book/Book.epub/OEBPS/
  * Audio/00001-00001.mp4". */
+/* `ordered`: its tracks have been put in the album's own order since the scan,
+ * or left in name order for good (#114). The scan leaves it false and reads
+ * no tag: whoever first shows or plays the album settles it. */
 typedef struct {
 	char name[128];
 	int first, n;                   /* tracks[first..] */
-	bool book, singles, read_along;
+	bool book, singles, read_along, ordered;
 	int folder;
 } ml_album;
 #define ML_SINGLES "Singles"
@@ -83,6 +86,19 @@ bool ml_scan_card(const char *card, ml_lib *out);
 /* Whether the folder `dir` holds a read-along book's EPUB, as the scan would
  * take it: for the transfer page, which shows a book's folder as one. */
 bool ml_read_along_in(const char *dir);
+
+/* AN ALBUM IN ITS OWN ORDER (#114). `files` are an album's, in name order,
+ * and `disc` and `track` what each one's tags say, 0 for none. They are put
+ * in the album's order, by disc and then by track, when every file has a track
+ * number and no two share a disc and a track; a file with no disc is on the
+ * first. Otherwise nothing moves, and the album plays in name order as it
+ * always has: a half-numbered album sorted by half its tags is neither order.
+ * True when the tags' order was taken, even where it is the names' too. */
+bool ml_tag_order(char **files, const int *disc, const int *track, int n);
+
+/* The same for album `al` of a library: `disc` and `track` are for its tracks
+ * as they stand, and the tracks themselves are moved. */
+bool ml_album_tag_order(ml_lib *l, int al, const int *disc, const int *track);
 
 /* How many albums of one kind: books, or music. */
 int ml_count(const ml_lib *l, bool books);

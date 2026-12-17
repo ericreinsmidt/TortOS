@@ -120,6 +120,26 @@ static char *id3_field(int v, const unsigned char *id, file_tags *t)
 	return NULL;
 }
 
+/* The track's or the disc's number, when a frame is one of those */
+static int *id3_number(int v, const unsigned char *id, file_tags *t)
+{
+	if (v == 2 ? !memcmp(id, "TRK", 3) : !memcmp(id, "TRCK", 4)) return &t->track;
+	if (v == 2 ? !memcmp(id, "TPA", 3) : !memcmp(id, "TPOS", 4)) return &t->disc;
+	return NULL;
+}
+
+/* The number a tag's text starts with: 3 from "3", "03" and "3/12", 0 from
+ * text that starts with none or with one too long to be a track's */
+static int leading_number(const char *s)
+{
+	int n = 0;
+
+	while (*s == ' ') s++;
+	for (; *s >= '0' && *s <= '9'; s++)
+		if ((n = n * 10 + (*s - '0')) > 9999) return 0;
+	return n;
+}
+
 /* One ID3v2 tag starting at `at`, filling the fields still empty; where the
  * next one could start in `next`. False when there is no tag there. */
 static bool id3_at(FILE *f, off_t at, off_t size, file_tags *t, off_t *next)
@@ -149,6 +169,7 @@ static bool id3_at(FILE *f, off_t at, off_t size, file_tags *t, off_t *next)
 		int hl = v == 2 ? 6 : 10;
 		off_t fs;
 		char *dst;
+		int *num;
 
 		if (pos + hl > end || fread(fh, 1, (size_t)hl, f) != (size_t)hl || !fh[0]) break;
 		if (v == 2) fs = (off_t)fh[3] << 16 | (off_t)fh[4] << 8 | fh[5];
@@ -166,6 +187,13 @@ static bool id3_at(FILE *f, off_t at, off_t size, file_tags *t, off_t *next)
 
 			if (fread(body, 1, want, f) != want) break;
 			id3_text(body, want, dst, sizeof t->title);
+		} else if ((num = id3_number(v, fh, t)) && !*num) {
+			size_t want = fs > TEXT_MAX ? TEXT_MAX : (size_t)fs;
+			char digits[32];
+
+			if (fread(body, 1, want, f) != want) break;
+			id3_text(body, want, digits, sizeof digits);
+			*num = leading_number(digits);
 		}
 		pos += fs;
 		if (fseeko(f, pos, SEEK_SET)) break;
@@ -258,6 +286,16 @@ static bool mp4(FILE *f, off_t size, file_tags *t)
 			want = de - db - 8 > TEXT_MAX ? TEXT_MAX : (size_t)(de - db - 8);
 			if (fseeko(f, db + 8, SEEK_SET) || fread(text, 1, want, f) != want) break;
 			put_utf8(fields[i], sizeof t->title, text, want);
+		}
+		/* The track and the disc are numbers, not text: after the data's
+		 * eight bytes, two of nothing, the number in two, then how many */
+		if (!strcmp(type, "trkn") || !strcmp(type, "disk")) {
+			int *num = type[0] == 't' ? &t->track : &t->disc;
+			unsigned char b[4];
+
+			if (!*num && atom_at(f, body, stop, dt, &db, &de) && !strcmp(dt, "data") &&
+			    de - db >= 12 && !fseeko(f, db + 8, SEEK_SET) && fread(b, 1, 4, f) == 4)
+				*num = b[2] << 8 | b[3];
 		}
 	}
 	return true;
