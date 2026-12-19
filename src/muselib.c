@@ -455,6 +455,12 @@ int ml_album_of(const ml_lib *l, const char *track)
 
 		if (al->n <= 0) continue;
 		p = l->tracks[al->first].path;
+		/* A book to read is its one file (#110), and a folder of them is
+		 * not one album */
+		if (al->text) {
+			if (!strcmp(p, track)) return i;
+			continue;
+		}
 		/* A read-along book's files are anywhere inside its EPUB: the
 		 * EPUB's path and a slash */
 		if (al->read_along) {
@@ -650,6 +656,7 @@ static void add_album(ml_lib *l, int *acap, int *tcap, bool book, bool read_alon
 	al->singles = false;
 	al->ordered = false;
 	al->read_along = read_along;
+	al->text = false;
 	al->folder = (int)strlen(rel);
 	al->first = l->ntracks;
 	al->n = 0;
@@ -670,6 +677,31 @@ static void add_album(ml_lib *l, int *acap, int *tcap, bool book, bool read_alon
 		al->n++;
 	}
 	free(base);
+}
+
+/* A book to read (#110): the EPUB `file` in the folder `rel`, as an album of
+ * one track, the EPUB, called by its file's name until whoever shows it has
+ * read the one inside. Its `folder` is the EPUB's whole path, which is what
+ * keeps one book's place, names and cover apart from the next one's. */
+static void add_text_book(ml_lib *l, int *acap, int *tcap, const char *rel, const char *file)
+{
+	ml_album *al;
+	ml_track *t;
+	const char *dot = strrchr(file, '.');
+
+	if (!grow((void **)&l->tracks, l->ntracks, tcap, sizeof *l->tracks)) return;
+	t = &l->tracks[l->ntracks];
+	if (snprintf(t->path, sizeof t->path, "%s/%s", rel, file) >= (int)sizeof t->path) return;
+	if (!grow((void **)&l->albums, l->nalbums, acap, sizeof *l->albums)) return;
+	snprintf(t->name, sizeof t->name, "%.*s", dot ? (int)(dot - file) : (int)strlen(file), file);
+	al = &l->albums[l->nalbums++];
+	memset(al, 0, sizeof *al);
+	snprintf(al->name, sizeof al->name, "%s", t->name);
+	al->book = true;
+	al->text = true;
+	al->folder = (int)strlen(t->path);
+	al->first = l->ntracks++;
+	al->n = 1;
 }
 
 /* A read-along book (#102): the first of a book's folder's EPUBs, by name,
@@ -814,6 +846,72 @@ bool ml_scan(const char *root, ml_lib *out)
 	return scan_into(out, &c, root, "", false);
 }
 
+/* Every EPUB in `dir` and the folders in it, `depth` more levels down, each a
+ * book to read, `rel` being `dir` in the library. None is opened. */
+static void add_text_books(ml_lib *l, caps_t *c, const char *dir, const char *rel, int depth)
+{
+	names sub = { 0 }, epubs = { 0 };
+	int i;
+
+	list_dir(dir, depth > 0 ? &sub : NULL, NULL, &epubs);
+	for (i = 0; i < epubs.n; i++) add_text_book(l, &c->a, &c->t, rel, epubs.v[i]);
+	for (i = 0; i < sub.n; i++) {
+		char d[LIB_PATH * 2], r[LIB_PATH];
+
+		if (snprintf(d, sizeof d, "%s/%s", dir, sub.v[i]) >= (int)sizeof d ||
+		    snprintf(r, sizeof r, "%s/%s", rel, sub.v[i]) >= (int)sizeof r)
+			continue;
+		add_text_books(l, c, d, r, depth - 1);
+	}
+	names_free(&sub);
+	names_free(&epubs);
+}
+
+/* Books (#110): a book to read for every EPUB in it, opened by nobody here.
+ * A folder at the top is its author, the way one is in Audiobooks, with
+ * every EPUB in it and in the two levels of folders below it (a series, say);
+ * an EPUB lying in Books itself is an author of its own until its own names
+ * are read. */
+static bool scan_books(ml_lib *out, caps_t *c, const char *root)
+{
+	names top = { 0 }, loose = { 0 };
+	struct stat st;
+	int i;
+
+	if (stat(root, &st) != 0 || !S_ISDIR(st.st_mode)) return false;
+	list_dir(root, &top, NULL, &loose);
+	for (i = 0; i < top.n + loose.n; i++) {
+		char dir[LIB_PATH * 2], rel[LIB_PATH];
+		int before = out->nalbums;
+		ml_artist *ar;
+
+		if (i < top.n) {
+			if (snprintf(dir, sizeof dir, "%s/%s", root, top.v[i]) >= (int)sizeof dir ||
+			    snprintf(rel, sizeof rel, "Books/%s", top.v[i]) >= (int)sizeof rel)
+				continue;
+			add_text_books(out, c, dir, rel, 2);
+		} else {
+			add_text_book(out, &c->a, &c->t, "Books", loose.v[i - top.n]);
+		}
+		if (out->nalbums == before) continue;
+		if (!grow((void **)&out->artists, out->nartists, &c->r, sizeof *out->artists)) {
+			out->ntracks -= out->nalbums - before;
+			out->nalbums = before;
+			break;
+		}
+		ar = &out->artists[out->nartists++];
+		if (i >= top.n) ml_clean_album(out->albums[before].name, NULL);
+		snprintf(ar->name, sizeof ar->name, "%s",
+		         i < top.n ? top.v[i] : out->albums[before].name);
+		ar->first = before;
+		ar->n = out->nalbums - before;
+		ar->book = true;
+	}
+	names_free(&top);
+	names_free(&loose);
+	return true;
+}
+
 bool ml_scan_card(const char *card, ml_lib *out)
 {
 	char dir[LIB_PATH * 2];
@@ -825,6 +923,8 @@ bool ml_scan_card(const char *card, ml_lib *out)
 	music = scan_into(out, &c, dir, "Music", false);
 	snprintf(dir, sizeof dir, "%s/Audiobooks", card);
 	books = scan_into(out, &c, dir, "Audiobooks", true);
+	snprintf(dir, sizeof dir, "%s/Books", card);
+	books = scan_books(out, &c, dir) || books;
 	return music || books;
 }
 

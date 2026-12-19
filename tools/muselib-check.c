@@ -991,6 +991,86 @@ static void album_tag_order(void)
 	ml_free(&l);
 }
 
+/* #110: every EPUB in Books is a book to read, by its name, its one track
+ * the EPUB; none is opened by the scan. Audiobooks stays as it was. */
+static void books_to_read(void)
+{
+	static const char *const one[] = { "Audio/00001-00001.mp4" };
+	static const char *const named[] = { "Loose", "Not A Zip", "Narrated", "Third", "Fourth", "Fifth" };
+	static const char *const path[] = {
+		"Books/Loose.epub", "Books/Not A Zip.epub", "Books/Narrated.epub",
+		"Books/Some Author/Third.epub", "Books/Some Author/Series/Fourth.epub",
+		"Books/Some Author/Series/Deep/Fifth.epub",
+	};
+	char c[300], img[600], want[600];
+	ml_lib l;
+	int k, n, r;
+
+	printf("books to read\n");
+	dir("bk");
+	dir("bk/Audiobooks");
+	dir("bk/Audiobooks/Plain");                                  /* Audiobooks as it was */
+	epub_at("bk/Audiobooks/Plain/Plain.epub", NULL, 0, false);
+	dir("bk/Books");
+	epub_at("bk/Books/Loose.epub", NULL, 0, false);
+	touch("bk/Books/Not A Zip.epub");                            /* not opened, so a book */
+	epub_at("bk/Books/Narrated.epub", one, 1, true);             /* in Books, one to read */
+	touch("bk/Books/._Loose.epub");                              /* AppleDouble */
+	dir("bk/Books/.media");
+	touch("bk/Books/.media/Loose.epub.jpg");
+	dir("bk/Books/Some Author");
+	epub_at("bk/Books/Some Author/Third.epub", NULL, 0, false);
+	touch("bk/Books/Some Author/notes.txt");
+	dir("bk/Books/Some Author/Series");
+	epub_at("bk/Books/Some Author/Series/Fourth.epub", NULL, 0, false);
+	dir("bk/Books/Some Author/Series/Deep");
+	epub_at("bk/Books/Some Author/Series/Deep/Fifth.epub", NULL, 0, false);
+	dir("bk/Books/Some Author/Series/Deep/Deeper");              /* past two levels down */
+	epub_at("bk/Books/Some Author/Series/Deep/Deeper/Sixth.epub", NULL, 0, false);
+	dir("bk/Books/Empty Author");
+	snprintf(c, sizeof c, "%s/bk", root);
+	CHECK(ml_scan_card(c, &l), "a card with only books scans");
+
+	CHECK(ml_count(&l, false) == 0, "no albums: %d", ml_count(&l, false));
+	CHECK(ml_count(&l, true) == 6, "six books, none for the untimed EPUB in Audiobooks or one three "
+	      "folders below an author: %d", ml_count(&l, true));
+	CHECK(album_named(&l, "Plain") < 0 && album_named(&l, "Sixth") < 0, "those two are not on the shelf");
+	for (k = 0; k < 6; k++) {
+		n = album_named(&l, named[k]);
+		CHECK(n >= 0 && l.albums[n].text && l.albums[n].book && !l.albums[n].read_along &&
+		      l.albums[n].n == 1 && !strcmp(track_path(&l, n, 0), path[k]),
+		      "%s is a book to read, its track the EPUB: %s", named[k], n >= 0 ? track_path(&l, n, 0) : "");
+		CHECK(n >= 0 && l.albums[n].folder == (int)strlen(path[k]),
+		      "and its whole path keeps it apart: %d", n >= 0 ? l.albums[n].folder : -1);
+		CHECK(n >= 0 && ml_album_of(&l, path[k]) == n, "found again by its file");
+	}
+	n = album_named(&l, "Third");
+	for (r = 0; r < l.nartists; r++)
+		if (n >= l.artists[r].first && n < l.artists[r].first + l.artists[r].n) break;
+	CHECK(r < l.nartists && !strcmp(l.artists[r].name, "Some Author") && l.artists[r].n == 3 &&
+	      l.artists[r].book, "a top folder is the author of all three in it: %s",
+	      r < l.nartists ? l.artists[r].name : "");
+	n = album_named(&l, "Loose");
+	for (r = 0; r < l.nartists; r++)
+		if (n >= l.artists[r].first && n < l.artists[r].first + l.artists[r].n) break;
+	CHECK(r < l.nartists && !strcmp(l.artists[r].name, "Loose") && l.artists[r].n == 1 &&
+	      l.artists[r].book, "one lying in Books is under its own name: %s",
+	      r < l.nartists ? l.artists[r].name : "");
+	for (r = 0; r < l.nartists; r++)
+		CHECK(strcmp(l.artists[r].name, "Empty Author"), "an empty folder is no author");
+	ml_cover_base(c, &l, n, img, sizeof img);
+	snprintf(want, sizeof want, "%s/Books/.media/Loose.epub", c);
+	CHECK(!strcmp(img, want), "a book's cover is kept by its file's name: %s", img);
+	n = album_named(&l, "Fourth");
+	ml_cover_base(c, &l, n, img, sizeof img);
+	snprintf(want, sizeof want, "%s/Books/Some Author/Series/.media/Fourth.epub", c);
+	CHECK(!strcmp(img, want), "beside it in its folder: %s", img);
+	CHECK(ml_album_of(&l, "Books/Some Author/Other.epub") == -1 &&
+	      ml_album_of(&l, "Books/Some Author/notes.txt") == -1,
+	      "another file in an author's folder is in none of them");
+	ml_free(&l);
+}
+
 int main(void)
 {
 	char cmd[300];
@@ -1008,6 +1088,7 @@ int main(void)
 	album_tag_order();
 	card();
 	read_along();
+	books_to_read();
 
 	snprintf(cmd, sizeof cmd, "rm -rf '%s'", root);
 	if (system(cmd) != 0) { }

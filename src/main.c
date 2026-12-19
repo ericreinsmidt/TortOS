@@ -550,12 +550,14 @@ static void tag_put(char *out, size_t n, size_t *k, const char *s)
 }
 
 /* A read-along book's EPUB on the card (#102), from its first file's path,
- * which runs through it. False for any other album. */
+ * which runs through it, or a book to read's (#110), which is its one file.
+ * False for any other album. */
 static bool read_along_epub(int al, char *out, size_t n)
 {
 	const ml_album *b = &g_muse.albums[al];
 	const char *p = g_muse.tracks[b->first].path, *end;
 
+	if (b->text) return snprintf(out, n, "%s/%s", g_muse_root, p) < (int)n;
 	if (!b->read_along || !(end = strchr(p + b->folder + 1, '/'))) return false;
 	return snprintf(out, n, "%s/%.*s", g_muse_root, (int)(end - p), p) < (int)n;
 }
@@ -610,7 +612,7 @@ static bool book_tags(int al, file_tags *t)
 		return false;
 	}
 
-	if (b->read_along) read_along_tags(path, t);
+	if (b->read_along || b->text) read_along_tags(path, t);
 	else tags_read(path, t);
 	k = 0;
 	snprintf(kept, sizeof kept, "%lld", (long long)st.st_size);
@@ -650,7 +652,9 @@ static void book_names_find(void)
 		int slashes = 0;
 		file_tags t;
 
-		if (!b->book) continue;
+		/* Not a book to read (#110): its EPUB is not opened, nor the card
+		 * asked about it, until Lore is (text_books_settle) */
+		if (!b->book || b->text) continue;
 		books++;
 		if (book_tags(i, &t)) read++;
 		/* Audiobooks/<author>/<book>: filed under its author, whose folder
@@ -9259,7 +9263,7 @@ static bool cover_file(int al, char *out, size_t n)
 	if (file_nonempty(out)) { c->st = COV_PNG; return true; }
 	/* A read-along book's is in its EPUB, which the daemon does not open,
 	 * and failing that a picture in its folder (#102) */
-	if (g_muse.albums[al].read_along) {
+	if (g_muse.albums[al].read_along || g_muse.albums[al].text) {
 		c->st = read_along_cover(al, base);
 		if (c->st != COV_NONE) {
 			snprintf(out, n, "%s.%s", base, c->st == COV_PNG ? "png" : "jpg");
@@ -10870,6 +10874,56 @@ static void muse_restore(bool books)
 	free(paths);
 }
 
+/* THE BOOKS TO READ, NAMED (#110), the first time Lore is opened after a scan
+ * and not in the scan, which runs at every boot: a shelf of ebooks is found
+ * there by its files' names and nothing else. Here each one's EPUB gives its
+ * title and its author, remembered in the card's library as an audiobook's
+ * tags are, so only a book new to the card is opened; and whether it was read
+ * to the end. Lore's shelf is then put in order again by those names, on the
+ * book it was on. */
+static void text_books_settle(app *a)
+{
+	static unsigned settled_gen;
+	unsigned t0 = plat_now_ms();
+	int i, books = 0, read = 0, lore;
+
+	if (settled_gen == g_muse_gen || !g_book_names || !g_book_done) return;
+	settled_gen = g_muse_gen;
+	for (i = 0; i < g_muse.nalbums; i++) {
+		const ml_album *b = &g_muse.albums[i];
+		const char *first, *p;
+		char key[LIB_PATH + 8], val[16];
+		int slashes = 0;
+		file_tags t;
+
+		if (!b->book || !b->text) continue;
+		books++;
+		if (book_tags(i, &t)) read++;
+		first = g_muse.tracks[b->first].path;
+		for (p = first; p < first + b->folder; p++) if (*p == '/') slashes++;
+		ml_book_name(b->name, slashes >= 2 ? g_muse.artists[muse_artist_of(i)].name : NULL,
+		             &t, b->n, &g_book_names[i]);
+		book_key(i, key, sizeof key);
+		db_get_str(db_dev(), key, val, sizeof val, "");
+		g_book_done[i] = !strcmp(val, "finished");
+	}
+	if (!books) return;
+	if ((lore = muse_card(a, true)) >= 0) {
+		sysview *v = &a->view[lore];
+		char keep[sizeof v->list.items[0].file] = "";
+		int k;
+
+		if (v->cursor >= 0 && v->cursor < v->list.count)
+			snprintf(keep, sizeof keep, "%s", v->list.items[v->cursor].file);
+		muse_order_view(v);
+		free_view_textures(v);
+		for (k = 0; k < v->list.count; k++)
+			if (!strcmp(v->list.items[k].file, keep)) { v->cursor = k; break; }
+	}
+	fprintf(stderr, "lore: %d books to read named, %d read from their EPUBs, in %u ms\n",
+	        books, read, plat_now_ms() - t0);
+}
+
 static bool muse_open_kind(app *a, const menu_style *over, void *ctx, bool kind)
 {
 	if (g_muse.ntracks == 0) return false;
@@ -10886,6 +10940,7 @@ static bool muse_open_kind(app *a, const menu_style *over, void *ctx, bool kind)
 		bool k = g_muse_switch;
 
 		g_muse_switch = -1;
+		if (k) text_books_settle(a);
 		muse_restore(k);
 		muse_shelf_screen(a, mn->state == MU_PLAYING || mn->state == MU_PAUSED, k);
 	}
@@ -10943,6 +10998,12 @@ static muse_exit muse_book(app *a, int al)
 static muse_exit muse_album(app *a, const sysview *v, int k)
 {
 	if (!v->album || k < 0 || k >= v->list.count) return MUSE_BACK;
+	/* A book to read (#110) has nothing to play: its page is what opens */
+	if (g_muse.albums[v->album[k]].text) {
+		fprintf(stderr, "lore: %s is a book to read\n",
+		        g_muse.tracks[g_muse.albums[v->album[k]].first].path);
+		return MUSE_BACK;
+	}
 	if (g_muse.albums[v->album[k]].book) return muse_book(a, v->album[k]);
 	return muse_tracks(a, v->album[k], false);
 }
@@ -13275,7 +13336,7 @@ static void build_muse_shelf(app *a)
 	for (i = 0; i < g_muse.nalbums; i++) {
 		char key[LIB_PATH + 8], val[16];
 
-		if (!g_muse.albums[i].book) continue;
+		if (!g_muse.albums[i].book || g_muse.albums[i].text) continue;
 		book_key(i, key, sizeof key);
 		db_get_str(db_dev(), key, val, sizeof val, "");
 		g_book_done[i] = !strcmp(val, "finished");
@@ -13580,7 +13641,8 @@ static void muse_covers_settle(void)
 		if (file_nonempty(p)) continue;
 		snprintf(p, sizeof p, "%s.png", base);
 		if (file_nonempty(p)) continue;
-		if (g_muse.albums[i].read_along && (g_cov[i].st = read_along_cover(i, base)) != COV_NONE)
+		if ((g_muse.albums[i].read_along || g_muse.albums[i].text) &&
+		    (g_cov[i].st = read_along_cover(i, base)) != COV_NONE)
 			continue;
 		g_cov[i].st = ml_folder_image(g_muse_root, &g_muse, i, p, sizeof p)
 		            ? COV_FOLDER : COV_NONE;

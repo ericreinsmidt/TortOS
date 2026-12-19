@@ -37,7 +37,15 @@
  * the overlays' timings being for its own. Only the package file is read, a
  * few milliseconds a book, and only for a folder with an EPUB in it. An EPUB
  * without overlays or audio, a damaged one, or one not in a book's folder of
- * its own is not a book.
+ * its own is not a book there.
+ *
+ * BOOKS (#110) holds the books to read: every EPUB in it is one, BY ITS NAME
+ * ALONE. No file is opened for them in the scan, which runs at every boot, so
+ * a shelf of ebooks costs the boot nothing but the names; what a book is
+ * called and who wrote it are for whoever first shows it. A folder at the top
+ * of Books is its author, as one is in Audiobooks, with the EPUBs in it and in
+ * two levels of folders below; an EPUB lying in Books itself is an author of
+ * its own until its names are read.
  *
  * Pure: directory reads and the EPUBs' package files, nothing else, so
  * tools/muselib-check.c can hand it a folder and look. */
@@ -56,10 +64,14 @@ typedef struct { char name[128]; char path[LIB_PATH]; } ml_track;
 /* `ordered`: its tracks have been put in the album's own order since the scan,
  * or left in name order for good (#114). The scan leaves it false and reads
  * no tag: whoever first shows or plays the album settles it. */
+/* `text`: a book to read (#110), an EPUB in Books. Its one track is the EPUB
+ * itself, and `folder` is the whole of the EPUB's path, which is what keeps
+ * one book's place, names and cover apart from the next one's in the same
+ * folder. */
 typedef struct {
 	char name[128];
 	int first, n;                   /* tracks[first..] */
-	bool book, singles, read_along, ordered;
+	bool book, singles, read_along, ordered, text;
 	int folder;
 } ml_album;
 #define ML_SINGLES "Singles"
