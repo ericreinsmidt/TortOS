@@ -464,6 +464,8 @@ static void books(void)
 				      "#%s is \"%s\": %d to %d", pairs[i].id, piece[i], f, k);
 			}
 		}
+		CHECK(t.nitalics == 1 && t.italics[0].to - t.italics[0].from == 4 &&
+		      !strncmp(t.text + t.italics[0].from, "mind", 4), "its one <em>, in italics: %d", t.nitalics);
 		epub_text_free(&t);
 	} else {
 		CHECK(0, "the chapter's words are read");
@@ -496,6 +498,89 @@ static void books(void)
 		if (e) { epub_book_free(&b); epub_close(e); }
 	}
 	free(audio);
+}
+
+
+/* ---- italics (#110) ---------------------------------------------------- */
+
+static void italics(void)
+{
+	static const char *cont =
+		"<container><rootfiles><rootfile full-path=\"content.opf\"/></rootfiles></container>";
+	static const char *pkg =
+		"<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\"><metadata>"
+		"<dc:title xmlns:dc=\"x\">I</dc:title></metadata>"
+		"<manifest><item id=\"t\" href=\"t.xhtml\" media-type=\"application/xhtml+xml\"/></manifest>"
+		"<spine><itemref idref=\"t\"/></spine></package>";
+	static const char *chapter =
+		"<html><body>"
+		"<p>A <em>word</em> in it.</p>"
+		"<p>Mid<i>wor</i>d and <em> spaced </em>out.</p>"
+		"<p><i>Across<br/>a break</i></p>"
+		"<p><em>Outer <i>inner</i> outer</em> plain.</p>"
+		"<div><i><p>One</p><p>Two</p></i></div>"
+		"<p><cite>A Book</cite>, cited.</p>"
+		"<p><b>Bold</b> and <strong>strong</strong> are not.</p>"
+		"<p><i/>An empty tag is not.</p>"
+		"<h2><em>Heading</em> words</h2>"
+		"<p><i>Left open at the end of a paragraph</p><p>is closed by it.</p>"
+		"</body></html>";
+	static const char *text =
+		"A word in it.\n"
+		"Midword and spaced out.\n"
+		"Across\na break\n"
+		"Outer inner outer plain.\n"
+		"One\nTwo\n"
+		"A Book, cited.\n"
+		"Bold and strong are not.\n"
+		"An empty tag is not.\n"
+		"Heading words\n"
+		"Left open at the end of a paragraph\n"
+		"is closed by it.\n";
+	static const char *const want[] = {
+		"word", "wor", "spaced", "Across", "a break", "Outer inner outer", "One", "Two",
+		"A Book", "Heading", "Left open at the end of a paragraph",
+	};
+	const int nwant = (int)(sizeof want / sizeof want[0]);
+	part p[] = {
+		{ "META-INF/container.xml", cont, 0, false },
+		{ "content.opf", pkg, 0, true },
+		{ "t.xhtml", chapter, 0, true },
+	};
+	epub_book b;
+	epub_text t;
+	epub *e;
+	int i;
+
+	printf("italics\n");
+	write_zip("italic.epub", p, 3, NULL);
+	e = epub_open(path_of("italic.epub"));
+	CHECK(e && epub_book_read(e, &b) && b.nchapters == 1, "the book opens");
+	if (!e) return;
+	if (b.nchapters == 1 && epub_text_read(e, &b.chapters[0], NULL, 0, &t)) {
+		CHECK(!strcmp(t.text, text), "the words as ever:\n%s\n        want:\n%s", t.text, text);
+		CHECK(t.nitalics == nwant, "%d italic stretches: %d", nwant, t.nitalics);
+		if (t.nitalics != nwant)
+			for (i = 0; i < t.nitalics; i++)
+				printf("        %d: \"%.*s\"\n", i, t.italics[i].to - t.italics[i].from, t.text + t.italics[i].from);
+		for (i = 0; i < t.nitalics && i < nwant; i++) {
+			int f = t.italics[i].from, k = t.italics[i].to;
+
+			CHECK(f >= 0 && k - f == (int)strlen(want[i]) && !strncmp(t.text + f, want[i], (size_t)(k - f)),
+			      "stretch %d is \"%s\": \"%.*s\"", i, want[i], k - f, f >= 0 ? t.text + f : "");
+		}
+		for (i = 1; i < t.nitalics; i++)
+			CHECK(t.italics[i].from >= t.italics[i - 1].to, "in order, none overlapping: %d", i);
+		for (i = 0; i < t.nitalics; i++)
+			CHECK(!memchr(t.text + t.italics[i].from, '\n', (size_t)(t.italics[i].to - t.italics[i].from)),
+			      "stretch %d crosses no line end", i);
+		epub_text_free(&t);
+		CHECK(!t.italics && !t.nitalics, "freed with the rest");
+	} else {
+		CHECK(0, "the chapter's words are read");
+	}
+	if (b.nchapters) epub_book_free(&b);
+	epub_close(e);
 }
 
 /* ---- damaged books ---------------------------------------------------- */
@@ -643,6 +728,7 @@ int main(int argc, char **argv)
 	printf("epub: a read-along book's chapters, timings and words\n");
 	zips();
 	books();
+	italics();
 	damaged();
 
 	/* A real book too, when one is named: make check-epub EPUB=path */

@@ -87,14 +87,23 @@ int epub_overlay(epub *e, const epub_chapter *c, epub_pair **out);
  *
  * marks[i] is where pairs[i]'s piece is in `text`, as bytes [from, to), for
  * an id on any element - a span, a p, an h1 - and -1 for both when this
- * chapter has no such id. */
+ * chapter has no such id.
+ *
+ * italics (#110) are the stretches the book sets in italics with its own
+ * tags, <em>, <i> and <cite>, as bytes [from, to) in order: none crosses the
+ * end of a line, a stretch left open there starting again on the next, and
+ * none takes in the space before or after it. One inside another is italic
+ * all the same. What a style sheet sets in italics is not read. */
 typedef struct { int from, to; bool heading; } epub_para;
 typedef struct { int from, to; } epub_mark;
+typedef struct { int from, to; } epub_span;
 typedef struct {
 	char *text;
 	epub_para *paras;
 	int nparas;
 	epub_mark *marks;   /* npairs of them */
+	epub_span *italics;
+	int nitalics;
 } epub_text;
 
 bool epub_text_read(epub *e, const epub_chapter *c, const epub_pair *pairs, int npairs,
