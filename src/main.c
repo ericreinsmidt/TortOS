@@ -10448,6 +10448,11 @@ static struct {
 	long long *size, total;
 	signed char *words;
 	bool       moved;             /* anything read since it opened */
+	char       heading[160];      /* the chapter's first heading, for the bars */
+	/* the chapters with words, by their first heading, for the list: read
+	 * the first time the list opens, not with the book */
+	struct { int chapter; char name[100]; } *toc;
+	int        ntoc;
 } g_tx = { .chapter = -1, .first = -1, .last = -1 };
 
 static TTF_Font *tx_face(bool heading, bool italic)
@@ -10569,6 +10574,7 @@ static void tx_close(void)
 	if (g_tx.e) { epub_book_free(&g_tx.book); epub_close(g_tx.e); }
 	free(g_tx.size);
 	free(g_tx.words);
+	free(g_tx.toc);
 	if (g_tx.body)        TTF_CloseFont(g_tx.body);
 	if (g_tx.italic)      TTF_CloseFont(g_tx.italic);
 	if (g_tx.head)        TTF_CloseFont(g_tx.head);
@@ -10580,6 +10586,20 @@ static void tx_close(void)
 static int tx_line_h(int i)
 {
 	return g_tx.lines.lines[i].heading ? g_tx.head_h : g_tx.line_h;
+}
+
+/* Paragraph `k`'s words as a name, on one line, cut short on a whole letter */
+static void tx_name(const epub_text *t, int k, char *out, size_t n)
+{
+	int len = t->paras[k].to - t->paras[k].from, i;
+
+	if (len >= (int)n) {
+		len = (int)n - 1;
+		while (len > 0 && ((unsigned char)t->text[t->paras[k].from + len] & 0xC0) == 0x80) len--;
+	}
+	memcpy(out, t->text + t->paras[k].from, (size_t)len);
+	out[len] = '\0';
+	for (i = 0; i < len; i++) if (out[i] == '\n') out[i] = ' ';
 }
 
 /* Lay out chapter `c`. False, and none laid out, when it has no words: a
@@ -10605,6 +10625,13 @@ static bool tx_chapter(int c)
 		return false;
 	}
 	g_tx.chapter = c;
+	g_tx.heading[0] = '\0';
+	{
+		int k;
+
+		for (k = 0; k < g_tx.text.nparas && !g_tx.heading[0]; k++)
+			if (g_tx.text.paras[k].heading) tx_name(&g_tx.text, k, g_tx.heading, sizeof g_tx.heading);
+	}
 	fprintf(stderr, "lore: chapter %d of %d, %d lines, %d italic, laid out in %u ms\n", c + 1,
 	        g_tx.book.nchapters, g_tx.lines.nlines, g_tx.text.nitalics,
 	        (unsigned)(SDL_GetTicks() - t0));
@@ -10885,15 +10912,183 @@ static bool tx_restore(const char *key)
 	return true;
 }
 
+/* The fonts for `rf` at size `k`, the ones open let go. False, with none
+ * open, when its files are not on the card. */
+static bool tx_fonts(const rs_font *rf, int k)
+{
+	TTF_Font **all[4] = { &g_tx.body, &g_tx.head, &g_tx.italic, &g_tx.head_italic };
+	char font[CFG_STR * 2];
+	int i;
+
+	for (i = 0; i < 4; i++)
+		if (*all[i]) { TTF_CloseFont(*all[i]); *all[i] = NULL; }
+	snprintf(font, sizeof font, "%s/fonts/%s", P_ROOT, rf->file);
+	g_tx.body = TTF_OpenFont(font, rf->pt[k]);
+	g_tx.head = TTF_OpenFont(font, rf->pt[k] * 13 / 10);
+	snprintf(font, sizeof font, "%s/fonts/%s", P_ROOT, rf->italic);
+	g_tx.italic = TTF_OpenFont(font, rf->pt[k]);
+	g_tx.head_italic = TTF_OpenFont(font, rf->pt[k] * 13 / 10);
+	if (!g_tx.body || !g_tx.head || !g_tx.italic || !g_tx.head_italic) {
+		fprintf(stderr, "lore: no %s in %s/fonts: %s\n", rf->label, P_ROOT, TTF_GetError());
+		for (i = 0; i < 4; i++)
+			if (*all[i]) { TTF_CloseFont(*all[i]); *all[i] = NULL; }
+		return false;
+	}
+	g_tx.line_h = RS_SIZE_LIST[k].x_height * 29 / 10;
+	g_tx.head_h = g_tx.line_h * 3 / 2;
+	return true;
+}
+
+/* The chapter laid out again in the fonts now open, on the same words */
+static void tx_relayout(void)
+{
+	int c = g_tx.chapter, byte = g_tx.lines.lines[tx_top_line(g_tx.to)].from, i;
+	double last;
+
+	if (!tx_chapter(c)) return;
+	i = rp_line_of(&g_tx.lines, byte);
+	last = tx_last_top();
+	g_tx.y = g_tx.to = i > 0 ? (g_tx.lines.lines[i].y < last ? g_tx.lines.lines[i].y : last) : 0;
+}
+
+/* The chapters with words, each by its first heading or else its first
+ * words, read the first time the list is opened in a book */
+static void tx_toc(void)
+{
+	Uint32 t0 = SDL_GetTicks();
+	int c, k;
+
+	if (g_tx.toc) return;
+	if (!(g_tx.toc = calloc((size_t)(g_tx.book.nchapters ? g_tx.book.nchapters : 1), sizeof *g_tx.toc)))
+		return;
+	for (c = 0; c < g_tx.book.nchapters; c++) {
+		epub_text t;
+
+		if (!epub_text_read(g_tx.e, &g_tx.book.chapters[c], NULL, 0, &t)) { g_tx.words[c] = 0; continue; }
+		g_tx.words[c] = t.nparas > 0;
+		if (t.nparas > 0) {
+			for (k = 0; k < t.nparas && !t.paras[k].heading; k++) {}
+			g_tx.toc[g_tx.ntoc].chapter = c;
+			tx_name(&t, k < t.nparas ? k : 0, g_tx.toc[g_tx.ntoc].name, sizeof g_tx.toc[0].name);
+			g_tx.ntoc++;
+		}
+		epub_text_free(&t);
+	}
+	fprintf(stderr, "lore: %d chapters listed in %u ms\n", g_tx.ntoc, (unsigned)(SDL_GetTicks() - t0));
+}
+
+/* The words from the top of the screen to the chapter's end */
+static int tx_words_left(void)
+{
+	const char *s = g_tx.text.text + g_tx.lines.lines[tx_top_line(g_tx.to)].from;
+	bool in = false;
+	int n = 0;
+
+	for (; *s; s++) {
+		bool space = *s == ' ' || *s == '\n';
+
+		if (!space && !in) n++;
+		in = !space;
+	}
+	return n;
+}
+
+typedef enum { TX_READ, TX_BARS, TX_OPTIONS, TX_CHAPTERS } tx_mode;
+#define TX_ROWS 5
+
+static void tx_fill(SDL_Renderer *r, SDL_Rect q, SDL_Color c, Uint8 alpha)
+{
+	SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+	SDL_SetRenderDrawColor(r, c.r, c.g, c.b, alpha);
+	SDL_RenderFillRect(r, &q);
+}
+
+/* X's bars, and over them Y's options or the chapter list, in the book's
+ * colors, as the mockups Eric chose (2026-12-18) have them */
+static void tx_draw_over(app *a, const rs_colors *col, tx_mode mode, const char *title,
+                         const char *const *value, int row, int pick, int speed)
+{
+	SDL_Renderer *r = a->r;
+	TTF_Font *fs = ui_font(UI_F_META), *fm = ui_font(UI_F_MENU);
+	SDL_Color page = tx_color(col->page), ink = tx_color(col->text), dim = tx_color(col->dim);
+	SDL_Color accent = tx_color(col->accent), panel = tx_mix(page, ink, 0.08f);
+	int top_h = 64, bar_h = 124, by = TORTOS_SCREEN_H - bar_h + 18, minutes;
+	char line[400], fit[400];
+	double share = tx_share();
+
+	tx_fill(r, (SDL_Rect){ 0, 0, TORTOS_SCREEN_W, top_h }, panel, 255);
+	tx_fill(r, (SDL_Rect){ 0, TORTOS_SCREEN_H - bar_h, TORTOS_SCREEN_W, bar_h }, panel, 255);
+	if (g_tx.heading[0] && strcmp(g_tx.heading, title))
+		snprintf(line, sizeof line, "%s  -  %s", title, g_tx.heading);
+	else
+		snprintf(line, sizeof line, "%s", title);
+	ui_fit_text(fs, line, fit, sizeof fit, TX_W);
+	ui_text(r, fs, fit, TX_MARGIN_X, 14, -1, dim);
+
+	ui_round_rect(r, &(SDL_Rect){ TX_MARGIN_X, by, TX_W, 6 }, 3, tx_mix(page, ink, 0.22f));
+	if (share > 0)
+		ui_round_rect(r, &(SDL_Rect){ TX_MARGIN_X, by, (int)(TX_W * share + 0.5) > 6 ? (int)(TX_W * share + 0.5) : 6, 6 },
+		              3, accent);
+	snprintf(line, sizeof line, "%d%%", (int)(share * 100 + 0.5));
+	ui_text(r, fs, line, TX_MARGIN_X + TX_W, by + 14, 1, ink);
+	minutes = (tx_words_left() + speed - 1) / speed;
+	if (minutes <= 1) snprintf(line, sizeof line, "a minute left in chapter");
+	else              snprintf(line, sizeof line, "%d minutes left in chapter", minutes);
+	ui_text(r, fs, line, TORTOS_SCREEN_W / 2, by + 14, 0, dim);
+	ui_text(r, fs, mode == TX_OPTIONS  ? "Up/Down: choose    Left/Right: change    B: done"
+	             : mode == TX_CHAPTERS ? "Up/Down: choose    A: go    B: back"
+	                                   : "Left/Right: page    L1/R1: chapter    Y: options    B: back",
+	        TORTOS_SCREEN_W / 2, by + 54, 0, dim);
+
+	if (mode == TX_OPTIONS || mode == TX_CHAPTERS) {
+		static const char *const label[TX_ROWS] = { "Font", "Size", "Colors", "Speed", "Chapters" };
+		SDL_Color card = tx_mix(page, ink, 0.13f), lit = tx_mix(card, accent, 0.28f);
+		int pw = 800, ph = TX_ROWS * 70 + 40, px = (TORTOS_SCREEN_W - pw) / 2, py = (TORTOS_SCREEN_H - ph) / 2 - 10;
+		int k;
+
+		tx_fill(r, (SDL_Rect){ 0, top_h, TORTOS_SCREEN_W, TORTOS_SCREEN_H - top_h - bar_h }, page, 235);
+		ui_round_rect(r, &(SDL_Rect){ px, py, pw, ph }, 24, card);
+		if (mode == TX_OPTIONS) {
+			for (k = 0; k < TX_ROWS; k++) {
+				int y = py + 20 + k * 70;
+
+				if (k == row) ui_round_rect(r, &(SDL_Rect){ px + 14, y, pw - 28, 66 }, 16, lit);
+				ui_text(r, fm, label[k], px + 40, y + 8, -1, k == row ? ink : dim);
+				if (value[k][0]) {
+					snprintf(line, sizeof line, k == row ? "<  %s  >" : "%s", value[k]);
+					ui_text(r, fm, line, px + pw - 40, y + 8, 1, k == row ? accent : ink);
+				}
+			}
+		} else {
+			/* the list, TX_ROWS at a time around the one chosen */
+			int first = pick - TX_ROWS / 2;
+
+			if (first > g_tx.ntoc - TX_ROWS) first = g_tx.ntoc - TX_ROWS;
+			if (first < 0) first = 0;
+			for (k = first; k < g_tx.ntoc && k < first + TX_ROWS; k++) {
+				int y = py + 20 + (k - first) * 70;
+				bool here = g_tx.toc[k].chapter == g_tx.chapter;
+
+				if (k == pick) ui_round_rect(r, &(SDL_Rect){ px + 14, y, pw - 28, 66 }, 16, lit);
+				ui_fit_text(fm, g_tx.toc[k].name, fit, sizeof fit, pw - 80);
+				ui_text(r, fm, fit, px + 40, y + 8, -1, here ? accent : k == pick ? ink : dim);
+			}
+		}
+	}
+}
+
 /* MUSE_BACK for B, and for a book that cannot be opened; MUSE_CLOSE for
  * SELECT and the power button, MUSE_REBUILT when MENU's Rescan Folder
  * replaced the library, as on Lore's other screens */
 static muse_exit lore_text_screen(app *a, int al)
 {
-	char path[LIB_PATH * 2], val[32], font[CFG_STR * 2], key[LIB_PATH + 8], kept[48] = "";
+	char path[LIB_PATH * 2], val[32], key[LIB_PATH + 8], kept[48] = "", speed_label[32];
 	const rs_font *rf;
 	const rs_colors *col;
-	int size, c;
+	const ml_book_names *bn = book_names(al);
+	const char *title, *value[TX_ROWS];
+	int size, c, speed, row = 0, pick = 0;
+	tx_mode mode = TX_READ, under = TX_READ;   /* and what the options were opened over */
 	unsigned gen = g_muse_gen;
 	muse_exit how = MUSE_BACK;
 	bool dirty = true;
@@ -10907,20 +11102,10 @@ static muse_exit lore_text_screen(app *a, int al)
 	db_get_str(db_dev(), RS_KEY_COLORS, val, sizeof val, "");
 	col = &RS_COLORS_LIST[rs_colors_index(val)];
 
-	snprintf(font, sizeof font, "%s/fonts/%s", P_ROOT, rf->file);
-	g_tx.body = TTF_OpenFont(font, rf->pt[size]);
-	g_tx.head = TTF_OpenFont(font, rf->pt[size] * 13 / 10);
-	snprintf(font, sizeof font, "%s/fonts/%s", P_ROOT, rf->italic);
-	g_tx.italic = TTF_OpenFont(font, rf->pt[size]);
-	g_tx.head_italic = TTF_OpenFont(font, rf->pt[size] * 13 / 10);
+	db_get_str(db_dev(), RS_KEY_SPEED, val, sizeof val, "");
+	speed = rs_speed(val);
+	if (!tx_fonts(rf, size)) { tx_close(); return MUSE_BACK; }
 	t_fonts = SDL_GetTicks();
-	if (!g_tx.body || !g_tx.head || !g_tx.italic || !g_tx.head_italic) {
-		fprintf(stderr, "lore: no %s in %s/fonts: %s\n", rf->label, P_ROOT, TTF_GetError());
-		tx_close();
-		return MUSE_BACK;
-	}
-	g_tx.line_h = RS_SIZE_LIST[size].x_height * 29 / 10;
-	g_tx.head_h = g_tx.line_h * 3 / 2;
 
 	if (!read_along_epub(al, path, sizeof path) || !(g_tx.e = epub_open(path)) ||
 	    !epub_book_read(g_tx.e, &g_tx.book)) {
@@ -10946,6 +11131,7 @@ static muse_exit lore_text_screen(app *a, int al)
 		tx_close();
 		return MUSE_BACK;
 	}
+	title = bn && bn->title[0] ? bn->title : g_tx.book.title[0] ? g_tx.book.title : g_muse.albums[al].name;
 	fprintf(stderr, "lore: %s opened in %u ms at chapter %d, line %d (%s %s, %d points, fonts %u ms)\n",
 	        path, (unsigned)(SDL_GetTicks() - t0), g_tx.chapter + 1, tx_top_line(g_tx.to) + 1,
 	        rf->label, RS_SIZE_LIST[size].label, rf->pt[size], (unsigned)(t_fonts - t0));
@@ -10965,7 +11151,6 @@ static muse_exit lore_text_screen(app *a, int al)
 			how = MUSE_CLOSE;
 			break;
 		}
-		if (a->in.pressed[IN_BACK]) break;
 		if (muse_kind_button(a)) { how = MUSE_CLOSE; break; }
 		if (a->in.pressed[IN_MENU]) {
 			tx_save(key, kept, sizeof kept, al, gen);
@@ -10983,12 +11168,86 @@ static muse_exit lore_text_screen(app *a, int al)
 		}
 
 		c = g_tx.chapter;
-		if (in_repeat(&a->in, IN_DOWN))  tx_move(+1, 0, 0);
-		if (in_repeat(&a->in, IN_UP))    tx_move(-1, 0, 0);
-		if (in_repeat(&a->in, IN_RIGHT)) tx_move(0, +1, 0);
-		if (in_repeat(&a->in, IN_LEFT))  tx_move(0, -1, 0);
-		if (a->in.pressed[IN_R1])        tx_move(0, 0, +1);
-		if (a->in.pressed[IN_L1])        tx_move(0, 0, -1);
+		if (mode == TX_CHAPTERS) {
+			/* the list: Up and Down choose, A goes there, B is the options */
+			if (a->in.pressed[IN_BACK]) { mode = TX_OPTIONS; dirty = true; }
+			else if (a->in.pressed[IN_ACCEPT] && g_tx.ntoc > 0) {
+				if (!tx_goto(g_tx.toc[pick].chapter, 1, false)) tx_goto(c, 1, false);
+				g_tx.moved = true;
+				mode = TX_READ;
+				dirty = true;
+			} else {
+				if (in_repeat(&a->in, IN_DOWN) && pick + 1 < g_tx.ntoc) { pick++; dirty = true; }
+				if (in_repeat(&a->in, IN_UP) && pick > 0)                { pick--; dirty = true; }
+			}
+		} else if (mode == TX_OPTIONS) {
+			/* Up and Down choose a row, Left and Right change it, kept at
+			 * once, one setting for every book; A on Chapters opens the list */
+			int dir = in_repeat(&a->in, IN_RIGHT) ? +1 : in_repeat(&a->in, IN_LEFT) ? -1 : 0;
+
+			if (a->in.pressed[IN_BACK] || a->in.pressed[IN_Y]) { mode = under; dirty = true; }
+			if (in_repeat(&a->in, IN_DOWN)) { row = (row + 1) % TX_ROWS; dirty = true; }
+			if (in_repeat(&a->in, IN_UP))   { row = (row + TX_ROWS - 1) % TX_ROWS; dirty = true; }
+			if (a->in.pressed[IN_ACCEPT]) {
+				if (row == TX_ROWS - 1) {
+					tx_toc();
+					for (pick = 0; pick + 1 < g_tx.ntoc && g_tx.toc[pick].chapter < g_tx.chapter; pick++) {}
+					if (g_tx.ntoc > 0) mode = TX_CHAPTERS;
+					dirty = true;
+				} else {
+					dir = +1;
+				}
+			}
+			if (dir && mode == TX_OPTIONS && row < TX_ROWS - 1) {
+				int f = (int)(rf - RS_FONT_LIST);
+
+				if (row == 0) {
+					const rs_font *was = rf;
+
+					rf = &RS_FONT_LIST[(f + dir + RS_FONT_COUNT) % RS_FONT_COUNT];
+					if (tx_fonts(rf, size)) db_set_str(db_dev(), RS_KEY_FONT, rf->key);
+					else if (tx_fonts(rf = was, size)) {}
+					else break;                 /* no fonts at all now */
+					tx_relayout();
+				} else if (row == 1 && size + dir >= 0 && size + dir < RS_SIZES) {
+					size += dir;
+					if (!tx_fonts(rf, size)) break;
+					db_set_str(db_dev(), RS_KEY_SIZE, RS_SIZE_LIST[size].key);
+					tx_relayout();
+				} else if (row == 2) {
+					int k = (int)(col - RS_COLORS_LIST);
+
+					col = &RS_COLORS_LIST[(k + dir + RS_COLORS_COUNT) % RS_COLORS_COUNT];
+					db_set_str(db_dev(), RS_KEY_COLORS, col->key);
+				} else if (row == 3) {
+					int to = speed + dir * RS_SPEED_STEP;
+
+					if (to >= RS_SPEED_MIN && to <= RS_SPEED_MAX) {
+						speed = to;
+						snprintf(val, sizeof val, "%d", speed);
+						db_set_str(db_dev(), RS_KEY_SPEED, val);
+					}
+				}
+				dirty = true;
+			}
+		} else {
+			/* the page, with its bars or without */
+			if (a->in.pressed[IN_BACK]) {
+				if (mode == TX_READ) break;
+				mode = TX_READ;
+				dirty = true;
+			}
+			if (a->in.pressed[IN_X]) { mode = mode == TX_BARS ? TX_READ : TX_BARS; dirty = true; }
+			if (a->in.pressed[IN_Y]) { under = mode; mode = TX_OPTIONS; row = 0; dirty = true; }
+			if (mode != TX_OPTIONS) {
+				if (in_repeat(&a->in, IN_DOWN))  tx_move(+1, 0, 0);
+				if (in_repeat(&a->in, IN_UP))    tx_move(-1, 0, 0);
+				if (in_repeat(&a->in, IN_RIGHT)) tx_move(0, +1, 0);
+				if (in_repeat(&a->in, IN_LEFT))  tx_move(0, -1, 0);
+				if (a->in.pressed[IN_R1])        tx_move(0, 0, +1);
+				if (a->in.pressed[IN_L1])        tx_move(0, 0, -1);
+			}
+		}
 		if (g_tx.chapter < 0 && !tx_goto(c, 1, false)) break;   /* gone from under it */
 		for (b = 0; b < IN_COUNT && !touched; b++) touched = a->in.pressed[b] || a->in.down[b];
 		/* kept once it has been still a while after a move, so a flat
@@ -11011,6 +11270,15 @@ static muse_exit lore_text_screen(app *a, int al)
 			Uint32 osd;
 
 			tx_draw(a, col);
+			if (mode != TX_READ) {
+				snprintf(speed_label, sizeof speed_label, "%d words a minute", speed);
+				value[0] = rf->label;
+				value[1] = RS_SIZE_LIST[size].label;
+				value[2] = col->label;
+				value[3] = speed_label;
+				value[4] = "";
+				tx_draw_over(a, col, mode, title, value, row, pick, speed);
+			}
 			plat_draw_osd(a->r);
 			osd = plat_osd_until();
 			plat_present();
