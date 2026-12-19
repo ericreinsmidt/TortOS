@@ -709,11 +709,20 @@ static bool is_heading(const xtok *t)
 	return is(t, "h1") || is(t, "h2") || is(t, "h3") || is(t, "h4") || is(t, "h5") || is(t, "h6");
 }
 
+/* A heading in parts, such as a chapter's number and then its name: one
+ * heading paragraph, its parts joined (#110) */
+static bool is_group(const xtok *t)
+{
+	return is(t, "hgroup");
+}
+
 typedef struct {
 	growing g;
 	epub_para *paras;
 	int nparas, para_from;
 	bool heading;
+	int group;         /* the <hgroup> open around what comes next */
+	bool join;         /* a heading group's next part owes its joining first */
 	epub_mark *marks;
 	bool *waiting;     /* a mark whose first character has not come yet */
 	int *wait;         /* which ones those are, and maybe some that no longer wait */
@@ -785,15 +794,24 @@ static bool italic_end(words *w)
 	return true;
 }
 
-/* One character, or the bytes of one: the owed space first, then any marks
- * waiting for their start begin here, and an italic stretch if one is due,
- * after the space, which is not set in italics */
+/* One character, or the bytes of one: the owed space first, or the owed
+ * joining of a heading group's parts, ": " or after a part's own stop a
+ * space, then any marks waiting for their start begin here, and an italic
+ * stretch if one is due, after the space, which is not set in italics */
 static bool put_char(words *w, const char *b, size_t n)
 {
 	int i;
 
-	if (!grow(&w->g, n + 1)) return false;
-	if (w->g.space && !w->g.fresh) w->g.s[w->g.n++] = ' ';
+	if (!grow(&w->g, n + 2)) return false;
+	if (w->join && !w->g.fresh) {
+		char last = w->g.s[w->g.n - 1];
+
+		if (!strchr(".:;!?", last)) w->g.s[w->g.n++] = ':';
+		w->g.s[w->g.n++] = ' ';
+	} else if (w->g.space && !w->g.fresh) {
+		w->g.s[w->g.n++] = ' ';
+	}
+	w->join = false;
 	w->g.space = false;
 	w->g.fresh = false;
 	if (w->italic > 0 && !w->in_italic) {
@@ -825,6 +843,7 @@ static bool end_para(words *w)
 	w->para_from = (int)w->g.n;
 	w->g.space = false;
 	w->g.fresh = true;
+	w->join = false;
 	return true;
 }
 
@@ -899,10 +918,17 @@ bool epub_text_read(epub *e, const epub_chapter *c, const epub_pair *pairs, int 
 		if (t.kind == X_OPEN) {
 			int first = -1;
 
-			if (is_block(&t)) {
-				if (!end_para(&w)) goto fail;
+			if (is_group(&t) && !t.empty) {
+				if (!w.group && !end_para(&w)) goto fail;
+				w.group++;
+				w.heading = true;
+			} else if (is_block(&t)) {
 				if (is_heading(&t) && !t.empty) headings++;
-				w.heading = headings > 0;
+				if (w.group) w.join = true;      /* the parts of a group are one heading */
+				else {
+					if (!end_para(&w)) goto fail;
+					w.heading = headings > 0;
+				}
 			}
 			if (t.empty) continue;
 			/* every pair naming this element's id, in this chapter */
@@ -947,10 +973,18 @@ bool epub_text_read(epub *e, const epub_chapter *c, const epub_pair *pairs, int 
 				}
 			}
 		}
-		if (is_block(&t)) {
-			if (!end_para(&w)) goto fail;
+		if (is_group(&t) && w.group) {
+			if (--w.group == 0) {
+				if (!end_para(&w)) goto fail;
+				w.heading = headings > 0;
+			}
+		} else if (is_block(&t)) {
 			if (is_heading(&t) && headings) headings--;
-			w.heading = headings > 0;
+			if (w.group) w.join = true;
+			else {
+				if (!end_para(&w)) goto fail;
+				w.heading = headings > 0;
+			}
 		}
 	}
 	if (!end_para(&w)) goto fail;

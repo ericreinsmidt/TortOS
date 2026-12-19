@@ -587,6 +587,69 @@ static void italics(void)
 	epub_close(e);
 }
 
+/* ---- heading groups (#110) ------------------------------------------- */
+
+static void groups(void)
+{
+	static const char *cont =
+		"<container><rootfiles><rootfile full-path=\"content.opf\"/></rootfiles></container>";
+	static const char *pkg =
+		"<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\"><metadata>"
+		"<dc:title xmlns:dc=\"x\">G</dc:title></metadata>"
+		"<manifest><item id=\"t\" href=\"t.xhtml\" media-type=\"application/xhtml+xml\"/></manifest>"
+		"<spine><itemref idref=\"t\"/></spine></package>";
+	static const char *chapter =
+		"<html><body><section>"
+		"<hgroup>\n\t<h2>V</h2>\n\t<p>Dulce <em>Domum</em></p>\n</hgroup>"
+		"<p>The sheep ran.</p>"
+		"<hgroup><h3>Chapter I.</h3><p>Loomings</p></hgroup>"
+		"<hgroup><h2>Book One</h2><p>Part<br/>Two</p></hgroup>"
+		"<hgroup><h2>Alone</h2></hgroup>"
+		"<header><p>Carol</p></header>"
+		"<h2>Plain</h2><p>Words.</p>"
+		"</section></body></html>";
+	static const char *text =
+		"V: Dulce Domum\n"
+		"The sheep ran.\n"
+		"Chapter I. Loomings\n"
+		"Book One: Part\nTwo\n"
+		"Alone\n"
+		"Carol\n"
+		"Plain\n"
+		"Words.\n";
+	static const bool heading[] = { true, false, true, true, true, false, true, false };
+	const int nwant = (int)(sizeof heading / sizeof heading[0]);
+	part p[] = {
+		{ "META-INF/container.xml", cont, 0, false },
+		{ "content.opf", pkg, 0, true },
+		{ "t.xhtml", chapter, 0, true },
+	};
+	epub_book b;
+	epub_text t;
+	epub *e;
+	int i;
+
+	printf("heading groups\n");
+	write_zip("group.epub", p, 3, NULL);
+	e = epub_open(path_of("group.epub"));
+	CHECK(e && epub_book_read(e, &b) && b.nchapters == 1, "the book opens");
+	if (!e) return;
+	if (b.nchapters == 1 && epub_text_read(e, &b.chapters[0], NULL, 0, &t)) {
+		CHECK(!strcmp(t.text, text), "a group's parts joined:\n%s\n        want:\n%s", t.text, text);
+		CHECK(t.nparas == nwant, "%d paragraphs: %d", nwant, t.nparas);
+		for (i = 0; i < t.nparas && i < nwant; i++)
+			CHECK(t.paras[i].heading == heading[i], "paragraph %d \"%.*s\" is %sa heading", i,
+			      t.paras[i].to - t.paras[i].from, t.text + t.paras[i].from, heading[i] ? "" : "not ");
+		CHECK(t.nitalics == 1 && t.italics[0].to - t.italics[0].from == 5 &&
+		      !strncmp(t.text + t.italics[0].from, "Domum", 5), "italics inside a group kept");
+		epub_text_free(&t);
+	} else {
+		CHECK(0, "the chapter's words are read");
+	}
+	if (b.nchapters) epub_book_free(&b);
+	epub_close(e);
+}
+
 /* ---- damaged books ---------------------------------------------------- */
 
 static void damaged(void)
@@ -733,6 +796,7 @@ int main(int argc, char **argv)
 	zips();
 	books();
 	italics();
+	groups();
 	damaged();
 
 	/* A real book too, when one is named: make check-epub EPUB=path */
