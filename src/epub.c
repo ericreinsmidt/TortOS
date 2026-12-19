@@ -179,6 +179,13 @@ bool epub_where(epub *e, const char *name, long long *at, long long *size, bool 
 	return true;
 }
 
+long long epub_size(epub *e, const char *name)
+{
+	const entry *x = find(e, name);
+
+	return x ? (long long)x->size : -1;
+}
+
 bool epub_extract(epub *e, const char *name, const char *out_path)
 {
 	const entry *x = find(e, name);

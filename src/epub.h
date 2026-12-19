@@ -39,6 +39,10 @@ char *epub_read(epub *e, const char *name, size_t *len);
  * are. An audio file stored can be played where it sits. */
 bool epub_where(epub *e, const char *name, long long *at, long long *size, bool *stored);
 
+/* A part's size once inflated, in bytes; -1 when it is missing. What a
+ * chapter weighs, for a place in a book given as a share of it (#110). */
+long long epub_size(epub *e, const char *name);
+
 /* A part copied out to `out_path`, inflated as it goes, of any size. False,
  * and nothing left at `out_path`, when it is missing or damaged. */
 bool epub_extract(epub *e, const char *name, const char *out_path);

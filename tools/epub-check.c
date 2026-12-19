@@ -402,6 +402,10 @@ static void books(void)
 		      b.chapters[1].seconds);
 		CHECK(b.chapters[2].seconds == 0, "none given is 0: %.3f", b.chapters[2].seconds);
 	}
+	CHECK(epub_size(e, "OEBPS/text/ch1.xhtml") == (long long)strlen(chapter1) &&
+	      epub_size(e, "OEBPS/text/ch3.xhtml") == (long long)strlen("<html><body><p>Three.</p></body></html>") &&
+	      epub_size(e, "OEBPS/text/none.xhtml") == -1,
+	      "a part's size once inflated, deflated or stored, and -1 for none");
 	CHECK(b.naudio == 2, "two audio files, not the cover or the SMIL: %d", b.naudio);
 	if (b.naudio == 2)
 		CHECK(!strcmp(b.audio[0], "OEBPS/audio/ch 2.m4a") && !strcmp(b.audio[1], "OEBPS/audio/ch 1.mp3"),

@@ -10409,7 +10409,16 @@ static muse_exit lore_read_screen(app *a)
  * line at the top and none cut at the bottom.
  *
  * The fonts and the chapter are opened here, when the page is, and let go
- * when it is left: nothing of it is done at boot or for the shelf. */
+ * when it is left: nothing of it is done at boot or for the shelf.
+ *
+ * THE PLACE is the chapter and where in its words the line at the top
+ * begins, "<chapter>\t<byte>" under the book's key, as an audiobook's is
+ * under its own: a byte and not a line, so a book read in one size opens at
+ * the same words in another. Kept when the page is left and when it has been
+ * still for a few seconds after moving. A book left with its last words on
+ * screen is "finished", as an audiobook played out is; read from anywhere
+ * else and it is a place again. Opened and left without moving, nothing
+ * is kept, so looking into a finished book leaves it finished. */
 #define TX_MARGIN_X 56
 #define TX_MARGIN_Y 40
 #define TX_W        (TORTOS_SCREEN_W - 2 * TX_MARGIN_X)
@@ -10434,6 +10443,11 @@ static struct {
 	rp_pages   lines;
 	tx_row    *row;               /* a line each, made as it comes into view */
 	double     y, to;             /* the column's offset on screen, and where it is going */
+	/* every chapter's size, for the progress line's share of the book, and
+	 * whether one has words, 1 or 0, -1 not yet looked */
+	long long *size, total;
+	signed char *words;
+	bool       moved;             /* anything read since it opened */
 } g_tx = { .chapter = -1, .first = -1, .last = -1 };
 
 static TTF_Font *tx_face(bool heading, bool italic)
@@ -10553,6 +10567,8 @@ static void tx_close(void)
 {
 	tx_chapter_free();
 	if (g_tx.e) { epub_book_free(&g_tx.book); epub_close(g_tx.e); }
+	free(g_tx.size);
+	free(g_tx.words);
 	if (g_tx.body)        TTF_CloseFont(g_tx.body);
 	if (g_tx.italic)      TTF_CloseFont(g_tx.italic);
 	if (g_tx.head)        TTF_CloseFont(g_tx.head);
@@ -10646,6 +10662,7 @@ static void tx_move(int lines, int screens, int chapters)
 	int c = g_tx.chapter, top = tx_top_line(g_tx.to), i;
 	double last = tx_last_top();
 
+	g_tx.moved = true;
 	if (chapters) {
 		if (c == (chapters > 0 ? g_tx.last : g_tx.first) ||
 		    !tx_goto(c + chapters, chapters, false)) {
@@ -10685,6 +10702,70 @@ static void tx_move(int lines, int screens, int chapters)
 		}
 		g_tx.to = i > 0 ? g_tx.lines.lines[i].y : 0;
 	}
+}
+
+/* Whether chapter `c` has words, read once: what lies past a chapter's end
+ * decides whether its end is the book's */
+static bool tx_has_words(int c)
+{
+	epub_text t;
+
+	if (c < 0 || c >= g_tx.book.nchapters) return false;
+	if (c == g_tx.chapter) return true;
+	if (g_tx.words[c] < 0) {
+		g_tx.words[c] = epub_text_read(g_tx.e, &g_tx.book.chapters[c], NULL, 0, &t) && t.nparas > 0;
+		if (g_tx.words[c] >= 0 && t.text) epub_text_free(&t);
+	}
+	return g_tx.words[c] > 0;
+}
+
+/* The book's last words on screen, or on their way there */
+static bool tx_at_end(void)
+{
+	int c;
+
+	if (g_tx.to < tx_last_top() - 0.5) return false;
+	for (c = g_tx.chapter + 1; c < g_tx.book.nchapters; c++)
+		if (tx_has_words(c)) return false;
+	return true;
+}
+
+/* How far into the book the top of the screen is, 0 to 1, each chapter
+ * weighing what its words weigh in the EPUB */
+static double tx_share(void)
+{
+	const rp_line *last = &g_tx.lines.lines[g_tx.lines.nlines - 1];
+	double height = last->y + tx_line_h(g_tx.lines.nlines - 1), before = 0, in;
+	int c;
+
+	if (g_tx.total <= 0) return 0;
+	if (tx_at_end() && g_tx.y >= g_tx.to - 0.5) return 1;
+	for (c = 0; c < g_tx.chapter; c++) before += (double)g_tx.size[c];
+	in = height > TX_VIEW_H ? g_tx.y / (height - TX_VIEW_H) : 1;
+	if (in < 0) in = 0;
+	if (in > 1) in = 1;
+	return (before + in * (double)g_tx.size[g_tx.chapter]) / (double)g_tx.total;
+}
+
+/* The place, or "finished", under `key`, when it is not what was kept last */
+static void tx_save(const char *key, char *kept, size_t n, int al, unsigned gen)
+{
+	char val[48];
+	bool done;
+
+	/* a book opened and left without moving stays as it was: finished, say,
+	 * when it was only looked into */
+	if (g_tx.chapter < 0 || !g_tx.moved) return;
+	done = tx_at_end();
+	if (done) snprintf(val, sizeof val, "finished");
+	else      snprintf(val, sizeof val, "%d\t%d", g_tx.chapter,
+	                   g_tx.lines.lines[tx_top_line(g_tx.to)].from);
+	if (!strcmp(val, kept)) return;
+	db_set_str(db_dev(), key, val);
+	snprintf(kept, n, "%s", val);
+	/* the shelf's Finished, unless a rescan has moved every book since */
+	if (gen == g_muse_gen && g_book_done) g_book_done[al] = done;
+	fprintf(stderr, "lore: %s %s\n", key, done ? "finished" : "place kept");
 }
 
 /* Line `i` made: a texture for each run of it, upright or italic, set on the
@@ -10730,10 +10811,17 @@ static SDL_Color tx_color(unsigned rgb)
 	return (SDL_Color){ (Uint8)(rgb >> 16), (Uint8)(rgb >> 8), (Uint8)rgb, 255 };
 }
 
+static SDL_Color tx_mix(SDL_Color a, SDL_Color b, float k)
+{
+	return (SDL_Color){ (Uint8)(a.r + (b.r - a.r) * k), (Uint8)(a.g + (b.g - a.g) * k),
+	                    (Uint8)(a.b + (b.b - a.b) * k), 255 };
+}
+
 static void tx_draw(app *a, const rs_colors *col)
 {
 	SDL_Renderer *r = a->r;
 	SDL_Color page = tx_color(col->page), ink = tx_color(col->text), accent = tx_color(col->accent);
+	SDL_Color track = tx_mix(page, ink, 0.10f), fill = tx_mix(page, accent, 0.55f);
 	int bottom = tx_bottom_line(g_tx.to), i, k;
 	const rp_line *last = &g_tx.lines.lines[bottom];
 	/* only what will be wholly in view once the page stops, so no line is
@@ -10765,6 +10853,36 @@ static void tx_draw(app *a, const rs_colors *col)
 		}
 	}
 	SDL_RenderSetClipRect(r, NULL);
+
+	/* where in the book, a thread along the bottom edge, always there */
+	SDL_SetRenderDrawColor(r, track.r, track.g, track.b, 255);
+	SDL_RenderFillRect(r, &(SDL_Rect){ 0, TORTOS_SCREEN_H - 3, TORTOS_SCREEN_W, 3 });
+	SDL_SetRenderDrawColor(r, fill.r, fill.g, fill.b, 255);
+	SDL_RenderFillRect(r, &(SDL_Rect){ 0, TORTOS_SCREEN_H - 3, (int)(TORTOS_SCREEN_W * tx_share() + 0.5), 3 });
+}
+
+/* Where the book was left: its chapter and the line holding the byte kept,
+ * or its first words when it was finished, never opened, or has changed so
+ * that the chapter kept has none */
+static bool tx_restore(const char *key)
+{
+	char val[48];
+	const char *tab;
+	int c, byte, i;
+
+	db_get_str(db_dev(), key, val, sizeof val, "");
+	if (!(tab = strchr(val, '\t'))) return tx_goto(0, 1, false);
+	c = atoi(val);
+	byte = atoi(tab + 1);
+	if (!tx_goto(c, 1, false)) return tx_goto(0, 1, false);
+	if (g_tx.chapter != c) return true;
+	i = rp_line_of(&g_tx.lines, byte);
+	if (i > 0) {
+		double last = tx_last_top();
+
+		g_tx.y = g_tx.to = g_tx.lines.lines[i].y < last ? g_tx.lines.lines[i].y : last;
+	}
+	return true;
 }
 
 /* MUSE_BACK for B, and for a book that cannot be opened; MUSE_CLOSE for
@@ -10772,13 +10890,14 @@ static void tx_draw(app *a, const rs_colors *col)
  * replaced the library, as on Lore's other screens */
 static muse_exit lore_text_screen(app *a, int al)
 {
-	char path[LIB_PATH * 2], val[32], font[CFG_STR * 2];
+	char path[LIB_PATH * 2], val[32], font[CFG_STR * 2], key[LIB_PATH + 8], kept[48] = "";
 	const rs_font *rf;
 	const rs_colors *col;
 	int size, c;
+	unsigned gen = g_muse_gen;
 	muse_exit how = MUSE_BACK;
 	bool dirty = true;
-	Uint32 t0 = SDL_GetTicks(), t_fonts;
+	Uint32 t0 = SDL_GetTicks(), t_fonts, moved = 0;
 
 	tx_close();
 	db_get_str(db_dev(), RS_KEY_FONT, val, sizeof val, "");
@@ -10810,14 +10929,26 @@ static muse_exit lore_text_screen(app *a, int al)
 		tx_close();
 		return MUSE_BACK;
 	}
-	if (!tx_goto(0, 1, false)) {
+	g_tx.size = calloc((size_t)g_tx.book.nchapters, sizeof *g_tx.size);
+	g_tx.words = malloc((size_t)(g_tx.book.nchapters ? g_tx.book.nchapters : 1));
+	if (!g_tx.size || !g_tx.words) { tx_close(); return MUSE_BACK; }
+	memset(g_tx.words, -1, (size_t)g_tx.book.nchapters);
+	for (c = 0; c < g_tx.book.nchapters; c++) {
+		long long n = epub_size(g_tx.e, g_tx.book.chapters[c].text);
+
+		g_tx.size[c] = n > 0 ? n : 0;
+		g_tx.total += g_tx.size[c];
+	}
+	book_key(al, key, sizeof key);
+	db_get_str(db_dev(), key, kept, sizeof kept, "");
+	if (!tx_restore(key)) {
 		fprintf(stderr, "lore: %s has no words in it\n", path);
 		tx_close();
 		return MUSE_BACK;
 	}
-	fprintf(stderr, "lore: %s opened in %u ms (%s %s, %d points, fonts %u ms)\n", path,
-	        (unsigned)(SDL_GetTicks() - t0), rf->label, RS_SIZE_LIST[size].label, rf->pt[size],
-	        (unsigned)(t_fonts - t0));
+	fprintf(stderr, "lore: %s opened in %u ms at chapter %d, line %d (%s %s, %d points, fonts %u ms)\n",
+	        path, (unsigned)(SDL_GetTicks() - t0), g_tx.chapter + 1, tx_top_line(g_tx.to) + 1,
+	        rf->label, RS_SIZE_LIST[size].label, rf->pt[size], (unsigned)(t_fonts - t0));
 
 	plat_input_flush();
 	memset(&a->in, 0, sizeof a->in);
@@ -10828,16 +10959,23 @@ static muse_exit lore_text_screen(app *a, int al)
 		muse_screen_poll();
 		plat_input_poll(&a->in);
 		if (a->in.quit_requested) { a->running = false; how = MUSE_CLOSE; break; }
-		if (a->in.pressed[IN_POWER] || idle_due(a)) { muse_power(a); how = MUSE_CLOSE; break; }
+		if (a->in.pressed[IN_POWER] || idle_due(a)) {
+			tx_save(key, kept, sizeof kept, al, gen);   /* before the power goes */
+			muse_power(a);
+			how = MUSE_CLOSE;
+			break;
+		}
 		if (a->in.pressed[IN_BACK]) break;
 		if (muse_kind_button(a)) { how = MUSE_CLOSE; break; }
 		if (a->in.pressed[IN_MENU]) {
+			tx_save(key, kept, sizeof kept, al, gen);
 			how = muse_menu(a);
 			if (how != MUSE_BACK) break;
 			dirty = true;                       /* the menu drew over it */
 			continue;
 		}
 		if (muse_keys(a)) {
+			tx_save(key, kept, sizeof kept, al, gen);
 			muse_locked(a);
 			if (!a->running || g_muse_gone) { how = MUSE_CLOSE; break; }
 			dirty = true;
@@ -10853,6 +10991,13 @@ static muse_exit lore_text_screen(app *a, int al)
 		if (a->in.pressed[IN_L1])        tx_move(0, 0, -1);
 		if (g_tx.chapter < 0 && !tx_goto(c, 1, false)) break;   /* gone from under it */
 		for (b = 0; b < IN_COUNT && !touched; b++) touched = a->in.pressed[b] || a->in.down[b];
+		/* kept once it has been still a while after a move, so a flat
+		 * battery loses little */
+		if (touched) moved = SDL_GetTicks();
+		if (moved && g_tx.y == g_tx.to && SDL_GetTicks() - moved > 4000) {
+			tx_save(key, kept, sizeof kept, al, gen);
+			moved = 0;
+		}
 
 		/* Eased toward where it is going: most of the way in a few frames,
 		 * and there when within half a pixel */
@@ -10875,6 +11020,7 @@ static muse_exit lore_text_screen(app *a, int al)
 		}
 	}
 
+	tx_save(key, kept, sizeof kept, al, gen);
 	tx_close();
 	plat_input_flush();
 	memset(&a->in, 0, sizeof a->in);
