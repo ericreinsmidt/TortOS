@@ -58,6 +58,10 @@ fi
 cp "$ROOT/config/systems.cfg" "$P/"
 cp -R "$ROOT/res/cards/." "$P/cards/"     # the classic/ and fancy/ sets
 cp "$ROOT/res/fonts/menu.ttf" "$P/"       # the UI face, and the in-game menu's
+# Lore's faces for a book to read (#110), regular and italic, opened when a
+# book's page is (src/readstyle.h)
+mkdir -p "$P/fonts"
+cp "$ROOT/res/fonts/reading/"*.ttf "$P/fonts/"
 cp "$ROOT/res/singles.png" "$P/"          # Muse's cover for Singles, the loose songs
 # Over The Hare's page. The launcher serves these off the card at P_WEB, so a
 # payload without them is a card whose transfer screen starts a server and then
@@ -81,6 +85,10 @@ cp "$ROOT/res/ssl/cacert.pem" "$P/"
 # folder of its own, where plastron puts its notices and Diatom's beside it
 mkdir -p "$OUT/Licenses"
 cp "$ROOT/THIRD-PARTY-LICENSES.md" "$OUT/Licenses/TortOS.md"
+# and beside them the license each of Lore's reading faces came with
+for ofl in "$ROOT/res/fonts/reading/"*-OFL.txt; do
+	cp "$ofl" "$OUT/Licenses/$(basename "$ofl")"
+done
 cp "$DIATOM_ELF" "$P/diatom"
 cp "$VENDOR_DIR/cores/"*.so "$P/cores/"
 

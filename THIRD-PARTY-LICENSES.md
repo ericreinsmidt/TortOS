@@ -68,6 +68,24 @@ glibc. Their versions and licenses are in plastron's package list,
   and thin italic for the wordmark), by Santiago Orozco, SIL Open Font License
   1.1; full text in `res/fonts/OFL.txt`. TortOS's UI face, the in-game menu's,
   and the one the boot animation and the system cards are lettered in.
+- `res/fonts/reading/`, shipped as `TortOS/fonts/` - the four faces Lore sets
+  a book to read in, each a regular and an italic, all under the SIL Open Font
+  License 1.1, with each family's license text beside them and shipped in
+  `Licenses/`. Taken unchanged from the Google Fonts repository
+  (https://github.com/google/fonts, commit
+  ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9, folders `ofl/literata`,
+  `ofl/crimsonpro`, `ofl/atkinsonhyperlegiblenext` and `ofl/inter`), renamed
+  without the axes in their names:
+  - **Literata**, by TypeTogether (https://github.com/googlefonts/literata);
+    `Literata-OFL.txt`.
+  - **Crimson Pro**, by Jacques Le Bailly
+    (https://github.com/googlefonts/CrimsonPro); `CrimsonPro-OFL.txt`.
+  - **Atkinson Hyperlegible Next**, by the Braille Institute, Applied Design
+    Works, Elliott Scott, Megan Eiswerth and Letters From Sweden
+    (https://github.com/googlefonts/atkinson-hyperlegible-next);
+    `AtkinsonHyperlegibleNext-OFL.txt`.
+  - **Inter**, by Rasmus Andersson (https://github.com/googlefonts/inter);
+    `Inter-OFL.txt`.
 - `res/ssl/cacert.pem`, shipped as `TortOS/cacert.pem` - **Mozilla's root
   certificate list**, as the curl project publishes it
   (https://curl.se/ca/cacert.pem), Mozilla Public License 2.0. It lets TortOS
