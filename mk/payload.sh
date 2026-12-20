@@ -33,8 +33,10 @@ DIATOM_ELF=${DIATOM_ELF:-$ROOT/../diatom/build/$DEVICE/diatom}
 [ -f "$VENDOR_DIR/cores/fceumm_libretro.so" ] || { echo "run mk/fetch-vendor.sh first"; exit 1; }
 
 rm -rf "$OUT"
+# Books with the rest, as the README says to put ebooks there; nothing makes
+# it at boot, and only the transfer screens otherwise do
 mkdir -p "$P/cards" "$P/cores" "$P/res/web" \
-         "$OUT/Roms" "$OUT/Music" "$OUT/Audiobooks" "$OUT/Bios" "$OUT/Saves"
+         "$OUT/Roms" "$OUT/Music" "$OUT/Audiobooks" "$OUT/Books" "$OUT/Bios" "$OUT/Saves"
 
 cp "$TORTOS_ELF" "$P/tortos.elf"
 cp "$MUSE_ELF" "$P/muse"                  # the audio player's engine; Muse cannot play without it
