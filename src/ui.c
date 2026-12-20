@@ -1016,7 +1016,8 @@ static SDL_Surface *card_surface(TTF_Font *title_font, TTF_Font *mark, TTF_Font 
 }
 
 static SDL_Texture *make_card(SDL_Renderer *r, const char *over, const char *title,
-                              unsigned rgb, int cw, int ch, bool round, int *w, int *h)
+                              unsigned rgb, int cw, int ch, bool round,
+                              unsigned corner, int *w, int *h)
 {
 	SDL_Surface *s;
 	SDL_Texture *t;
@@ -1027,6 +1028,7 @@ static SDL_Texture *make_card(SDL_Renderer *r, const char *over, const char *tit
 		f_over = TTF_OpenFont(font_path_kept, (int)(FONT_BASE * font_mul[UI_F_CARD] * 0.62f + 0.5f));
 	if (!(s = card_surface(fonts[UI_F_CARD], f_mark, f_over, over, title, rgb, cw, ch, round)))
 		return NULL;
+	if (corner) ui_audio_corner(s, corner);
 	t = SDL_CreateTextureFromSurface(r, s);
 	SDL_FreeSurface(s);
 	if (t) { *w = cw; *h = ch; SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND); }
@@ -1036,19 +1038,19 @@ static SDL_Texture *make_card(SDL_Renderer *r, const char *over, const char *tit
 SDL_Texture *ui_make_card(SDL_Renderer *r, const char *title, unsigned rgb,
                           int *w, int *h)
 {
-	return make_card(r, NULL, title, rgb, CARD_W, CARD_H, true, w, h);
+	return make_card(r, NULL, title, rgb, CARD_W, CARD_H, true, 0, w, h);
 }
 
 SDL_Texture *ui_make_cover(SDL_Renderer *r, const char *title, unsigned rgb,
-                           int *w, int *h)
+                           unsigned corner, int *w, int *h)
 {
-	return make_card(r, NULL, title, rgb, CARD_W, CARD_W, false, w, h);
+	return make_card(r, NULL, title, rgb, CARD_W, CARD_W, false, corner, w, h);
 }
 
 SDL_Texture *ui_make_book_cover(SDL_Renderer *r, const char *author, const char *title,
-                                unsigned rgb, int *w, int *h)
+                                unsigned rgb, unsigned corner, int *w, int *h)
 {
-	return make_card(r, author, title, rgb, CARD_W, CARD_W, false, w, h);
+	return make_card(r, author, title, rgb, CARD_W, CARD_W, false, corner, w, h);
 }
 
 /* A worker's own two fonts, the card's title size and the 560 pt letter.
@@ -1152,6 +1154,16 @@ static void g_build(ui_glyph g, g_shape *s)
 	const float pi = 3.14159265f;
 
 	memset(s, 0, sizeof *s);
+	if (g == UI_GLYPH_HEADPHONES) {
+		/* A band over the top, coming down into a cup at each end */
+		g_arc(s, 0.50f, 0.58f, 0.32f, pi, 1.5f * pi);
+		g_arc(s, 0.50f, 0.58f, 0.32f, 1.5f * pi, 2.0f * pi);
+		g_line(s, 0.18f, 0.58f, 0.18f, 0.66f, G_W);
+		g_line(s, 0.82f, 0.58f, 0.82f, 0.66f, G_W);
+		g_line(s, 0.25f, 0.62f, 0.25f, 0.80f, 0.10f);
+		g_line(s, 0.75f, 0.62f, 0.75f, 0.80f, 0.10f);
+		return;
+	}
 	if (g == UI_GLYPH_SHUFFLE) {
 		/* Two paths that cross, both arriving on the right. */
 		g_line(s, 0.10f, 0.32f, 0.30f, 0.32f, G_W);
@@ -1211,6 +1223,30 @@ static int g_inside(const g_shape *s, float x, float y)
 	return 0;
 }
 
+/* How far (x, y) is outside the nearest stroke, in the unit square: below 0
+ * inside it. Strokes only; arrowheads are left to g_inside. */
+static float g_outside(const g_shape *s, float x, float y)
+{
+	float best = 1e9f;
+	int i;
+
+	for (i = 0; i < s->nseg; i++) {
+		const g_seg *g = &s->seg[i];
+		float vx = g->x1 - g->x0, vy = g->y1 - g->y0;
+		float len2 = vx * vx + vy * vy;
+		float t = len2 > 0 ? ((x - g->x0) * vx + (y - g->y0) * vy) / len2 : 0;
+		float dx, dy, d;
+
+		if (t < 0) t = 0;
+		if (t > 1) t = 1;
+		dx = x - (g->x0 + t * vx);
+		dy = y - (g->y0 + t * vy);
+		d = sqrtf(dx * dx + dy * dy) - s->w[i];
+		if (d < best) best = d;
+	}
+	return best;
+}
+
 static SDL_Texture *g_render(SDL_Renderer *r, ui_glyph g, int size)
 {
 	SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, size, size, 32,
@@ -1238,6 +1274,66 @@ static SDL_Texture *g_render(SDL_Renderer *r, ui_glyph g, int size)
 	SDL_FreeSurface(s);
 	if (t) SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
 	return t;
+}
+
+/* The corner is 24% of the cover's shorter side, the headphones two fifths
+ * of that, set in from the corner where the triangle is widest. Sizes
+ * Eric picked from pictures on the Brick, 2026-12-20, in gold over dark
+ * because dark vanished on a dark cover.
+ *
+ * Each pixel is covered by how far inside the edge its center is, for the
+ * long edge and for the headphones' strokes both. Sampling the headphones
+ * 4x4, as the marks are, took 182 ms on a 1400x2100 cover on the Brick's
+ * loader, where the cover's own decode is the wait; one distance a pixel
+ * draws the same shape for a sixteenth of the tests. */
+void ui_audio_corner(SDL_Surface *s, unsigned rgb)
+{
+	const Uint8 cr = (Uint8)(rgb >> 16), cg = (Uint8)(rgb >> 8), cb = (Uint8)rgb;
+	const Uint8 ir = 0x16, ig = 0x14, ib = 0x10;    /* the headphones' ink */
+	g_shape shape;
+	int side, t, gs, gx, gy, x, y;
+
+	if (!s || s->format->format != SDL_PIXELFORMAT_ARGB8888) return;
+	side = s->w < s->h ? s->w : s->h;
+	t = (int)(0.24f * (float)side + 0.5f);
+	gs = (int)(0.40f * (float)t + 0.5f);
+	if (t < 8 || gs < 4) return;
+	gx = s->w - (int)(0.30f * (float)t) - gs / 2;
+	gy = (int)(0.30f * (float)t) - gs / 2;
+	g_build(UI_GLYPH_HEADPHONES, &shape);
+	if (SDL_MUSTLOCK(s) && SDL_LockSurface(s) != 0) return;
+	for (y = 0; y < t; y++) {
+		Uint32 *row = (Uint32 *)((Uint8 *)s->pixels + (size_t)y * s->pitch);
+
+		for (x = s->w - t; x < s->w; x++) {
+			/* The long edge runs from (w - t, 0) down to (w, t) */
+			float cov = (float)(x - (s->w - t) - y) / 1.41421356f + 0.5f;
+			float r = cr, g = cg, b = cb;
+			Uint32 p = row[x];
+			unsigned pa = p >> 24;
+
+			if (cov <= 0.0f) continue;
+			if (cov > 1.0f) cov = 1.0f;
+			if (x >= gx && x < gx + gs && y >= gy && y < gy + gs) {
+				float k = 0.5f - g_outside(&shape, ((float)(x - gx) + 0.5f) / (float)gs,
+				                           ((float)(y - gy) + 0.5f) / (float)gs) * (float)gs;
+
+				if (k > 1.0f) k = 1.0f;
+				if (k > 0.0f) {
+					r += ((float)ir - r) * k;
+					g += ((float)ig - g) * k;
+					b += ((float)ib - b) * k;
+				}
+			}
+			r = r * cov + (float)((p >> 16) & 0xFF) * (1.0f - cov);
+			g = g * cov + (float)((p >> 8) & 0xFF) * (1.0f - cov);
+			b = b * cov + (float)(p & 0xFF) * (1.0f - cov);
+			pa = pa + (unsigned)((float)(255 - pa) * cov + 0.5f);
+			row[x] = (Uint32)pa << 24 | (Uint32)(r + 0.5f) << 16 |
+			         (Uint32)(g + 0.5f) << 8 | (Uint32)(b + 0.5f);
+		}
+	}
+	if (SDL_MUSTLOCK(s)) SDL_UnlockSurface(s);
 }
 
 /* A handful of (mark, size) pairs is all a screen asks for. */

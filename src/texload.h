@@ -59,6 +59,10 @@ void texload_forget(void);
  * asking being cheap. */
 bool texload_want(int sys, int idx, const char *first, const char *second);
 
+/* The same for an audiobook's cover on Lore's shelf (#110): decoded, and its
+ * corner drawn in `corner` on the worker (ui_audio_corner). */
+bool texload_want_corner(int sys, int idx, const char *path, unsigned corner);
+
 /* The same, and when neither file is there the worker draws the generated
  * card for `title` in `rgb` - ui_make_cover's square one with `album` - so
  * the main thread only has to upload it. */

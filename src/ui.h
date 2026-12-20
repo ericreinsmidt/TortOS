@@ -229,13 +229,14 @@ void ui_panel(SDL_Renderer *r, const SDL_Rect *q, int radius, unsigned border);
  * the caller. */
 SDL_Texture *ui_make_card(SDL_Renderer *r, const char *title, unsigned rgb,
                           int *w, int *h);
-/* The same, square and square-cornered, for an album with no cover. */
+/* The same, square and square-cornered, for an album with no cover. With
+ * `corner` not 0, an audiobook's corner in that color (ui_audio_corner). */
 SDL_Texture *ui_make_cover(SDL_Renderer *r, const char *title, unsigned rgb,
-                           int *w, int *h);
+                           unsigned corner, int *w, int *h);
 /* A book's cover card: its author, smaller, over its title (#103). Without
  * an author it is ui_make_cover. */
 SDL_Texture *ui_make_book_cover(SDL_Renderer *r, const char *author, const char *title,
-                                unsigned rgb, int *w, int *h);
+                                unsigned rgb, unsigned corner, int *w, int *h);
 
 /* The same cards as surfaces, for the loader's workers (src/texload.c) to draw
  * off the main thread. Each worker draws with fonts of its own, opened after
@@ -253,10 +254,18 @@ SDL_Surface *ui_card_surface(ui_card_fonts *f, const char *title, unsigned rgb,
  * rather than taken from a font or an icon set. Centered on (cx, cy), `size`
  * pixels square, in `col`; each shape and size is rendered once and kept. */
 typedef enum {
-	UI_GLYPH_REPEAT, UI_GLYPH_REPEAT_ONE, UI_GLYPH_SHUFFLE, UI_GLYPH_COUNT
+	UI_GLYPH_REPEAT, UI_GLYPH_REPEAT_ONE, UI_GLYPH_SHUFFLE, UI_GLYPH_HEADPHONES,
+	UI_GLYPH_COUNT
 } ui_glyph;
 void ui_glyph_draw(SDL_Renderer *r, ui_glyph g, int cx, int cy, int size,
                    SDL_Color col);
+
+/* An audiobook's mark on its cover, so one is told from a book to read on
+ * Lore's shelf (#110): the top right corner cut off in `rgb`, with the
+ * headphones in it, dark. Drawn into the picture itself, so it leans and
+ * reflects with the cover. An ARGB8888 surface, and pure, so a loader's
+ * worker can do it; anything else is left alone. */
+void ui_audio_corner(SDL_Surface *s, unsigned rgb);
 
 /* rgb interpolation, for easing the background tint between systems */
 unsigned ui_mix(unsigned a, unsigned b, float t);

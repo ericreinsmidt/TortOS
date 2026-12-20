@@ -1140,6 +1140,7 @@ static bool has_box_art(const char *folder, const char *name)
 /* Muse's half of the card machinery, defined with the rest of Muse. */
 static void muse_card_want(app *a, int s, int i);
 static void cover_shape(SDL_Surface **s, bool whole);
+static unsigned shelf_corner(const sysview *v, int i);
 
 static SDL_Texture *game_get_tex(void *ctx, int i, int *w, int *h, float *cb)
 {
@@ -1277,7 +1278,8 @@ static void texload_drain(app *a)
 			int o = shelf_owner(a, s, i);
 			v->tex[i] = is_muse(&a->sys.systems[s])
 			          ? ui_make_cover(a->r, v->list.items[i].title,
-			                          a->sys.systems[o].accent, &v->tw[i], &v->th[i])
+			                          a->sys.systems[o].accent, shelf_corner(v, i),
+			                          &v->tw[i], &v->th[i])
 			          : ui_make_card(a->r, v->list.items[i].title,
 			                         a->sys.systems[o].accent,
 			                         &v->tw[i], &v->th[i]);
@@ -9394,8 +9396,10 @@ static void cover_shape(SDL_Surface **ps, bool whole)
 	}
 }
 
-/* A cover as Now Playing draws it. NULL when the file will not decode. */
-static SDL_Texture *load_cover(SDL_Renderer *r, const char *path, bool whole)
+/* A cover as Now Playing draws it, and with `corner` not 0 as Lore's shelf
+ * draws an audiobook's. NULL when the file will not decode. */
+static SDL_Texture *load_cover(SDL_Renderer *r, const char *path, bool whole,
+                               unsigned corner)
 {
 	SDL_Surface *raw = IMG_Load(path), *s;
 	SDL_Texture *t;
@@ -9404,6 +9408,7 @@ static SDL_Texture *load_cover(SDL_Renderer *r, const char *path, bool whole)
 	s = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_ARGB8888, 0);
 	SDL_FreeSurface(raw);
 	if (!s) return NULL;
+	if (corner) ui_audio_corner(s, corner);
 	cover_shape(&s, whole);
 	t = SDL_CreateTextureFromSurface(r, s);
 	SDL_FreeSurface(s);
@@ -9431,7 +9436,7 @@ static void np_cover(app *a, int al)
 	if (cover_file(al, path, sizeof path)) {
 		unsigned t0 = plat_now_ms();
 
-		g_np.tex = load_cover(a->r, path, g_muse.albums[al].book);
+		g_np.tex = load_cover(a->r, path, g_muse.albums[al].book, 0);
 		fprintf(stderr, "muse: cover for %s in %u ms\n", g_muse.albums[al].name,
 		        plat_now_ms() - t0);
 		/* There, and not a picture: the card, as for an album with none. */
@@ -9440,10 +9445,11 @@ static void np_cover(app *a, int al)
 	if (!g_np.tex && g_cov[al].st == COV_NONE) {
 		const ml_book_names *bn = book_names(al);
 
-		g_np.tex = bn ? ui_make_book_cover(a->r, bn->author, bn->title, LORE_ACCENT, &w, &h)
+		g_np.tex = bn ? ui_make_book_cover(a->r, bn->author, bn->title, LORE_ACCENT, 0,
+		                                   &w, &h)
 		              : ui_make_cover(a->r, g_muse.albums[al].name,
 		                              g_muse.albums[al].book ? LORE_ACCENT : MUSE_ACCENT,
-		                              &w, &h);
+		                              0, &w, &h);
 	}
 	g_np.done = g_np.tex != NULL;
 }
@@ -9452,19 +9458,35 @@ static void np_cover(app *a, int al)
  * when the card holds one, decoded on the worker like any box art; the
  * generated card when the music carries none; nothing yet while the daemon is
  * being asked, which cover_answers settles a few milliseconds later. */
+/* An audiobook on Lore's shelf, among the books to read, wears a corner in
+ * Lore's gold with headphones in it (#110): the color its cover is drawn with,
+ * or 0 for anything else, a book to read or an album. */
+static unsigned shelf_corner(const sysview *v, int i)
+{
+	int al;
+
+	if (!v->books || !v->album || i < 0 || i >= v->list.count) return 0;
+	al = v->album[i];
+	if (al < 0 || al >= g_muse.nalbums) return 0;
+	return g_muse.albums[al].book && !g_muse.albums[al].text ? LORE_ACCENT : 0;
+}
+
 static void muse_card_want(app *a, int s, int i)
 {
 	sysview *v = &a->view[s];
 	char path[LIB_PATH * 2 + 8];
+	unsigned corner = shelf_corner(v, i);
 	int al;
 
 	if (!v->album || i < 0 || i >= v->list.count) return;
 	al = v->album[i];
 	if (al < 0 || al >= g_muse.nalbums) return;
 	if (cover_file(al, path, sizeof path)) {
-		if (texload_want(s, i, path, NULL)) return;
+		if (corner ? texload_want_corner(s, i, path, corner)
+		           : texload_want(s, i, path, NULL))
+			return;
 		/* No worker - a shot - so here, as game_get_tex does without one. */
-		v->tex[i] = load_cover(a->r, path, v->books);
+		v->tex[i] = load_cover(a->r, path, v->books, corner);
 		if (v->tex[i]) {
 			SDL_QueryTexture(v->tex[i], NULL, NULL, &v->tw[i], &v->th[i]);
 			v->cb[i] = 1.0f;
@@ -9476,10 +9498,10 @@ static void muse_card_want(app *a, int s, int i)
 		const ml_book_names *bn = book_names(al);
 
 		v->tex[i] = bn ? ui_make_book_cover(a->r, bn->author, bn->title, LORE_ACCENT,
-		                                    &v->tw[i], &v->th[i])
+		                                    corner, &v->tw[i], &v->th[i])
 		               : ui_make_cover(a->r, v->list.items[i].title,
 		                               v->books ? LORE_ACCENT : MUSE_ACCENT,
-		                               &v->tw[i], &v->th[i]);
+		                               corner, &v->tw[i], &v->th[i]);
 		v->cb[i] = 1.0f;
 	}
 }
