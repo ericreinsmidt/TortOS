@@ -326,6 +326,21 @@ static const xfer_root *tidy_root(const char *abs)
 	return NULL;
 }
 
+/* Something inside Books, Lore's books to read, and not the root itself */
+static bool in_books(const char *abs)
+{
+	int i;
+
+	for (i = 0; i < xfer_root_count(); i++) {
+		const xfer_root *rt = xfer_root_at(i);
+		size_t n = strlen(rt->path);
+
+		if (strcmp(rt->name, "reading")) continue;
+		if (!strncmp(abs, rt->path, n) && abs[n] == '/' && abs[n + 1]) return true;
+	}
+	return false;
+}
+
 static int tidy_by_from(const void *a, const void *b)
 {
 	return strcmp(((const tidy_item *)a)->from, ((const tidy_item *)b)->from);
@@ -1370,7 +1385,7 @@ static void on_request(httpd_req *r, bool done, void *ctx)
 		char req[XFER_PATH_MAX], to[XFER_NAME_MAX];
 		char abs[XFER_PATH_MAX], dst[XFER_PATH_MAX];
 		char *slash;
-		bool music;
+		bool music, books;
 
 		if (!done) { httpd_want_body(r, HTTPD_BODY_NONE, NULL); return; }
 		httpd_query(r, "p", req, sizeof req);
@@ -1399,14 +1414,17 @@ static void on_request(httpd_req *r, bool done, void *ctx)
 			strcpy(slash + 1, dec);
 		}
 		/* In Music or Audiobooks, Muse stopped first if it plays this or from
-		 * in here, and the launcher told after, as for Tidy names */
+		 * in here, and the launcher told after, as for Tidy names. In Books
+		 * too, so a book's place and cover follow it, but Muse plays nothing
+		 * from there to stop. */
 		music = tidy_root(abs) != NULL;
+		books = in_books(abs);
 		if (music && g_before_delete) g_before_delete(abs);
 		if (rename(abs, dst) != 0) {
 			httpd_reply_status(r, 500, strerror(errno));
 			return;
 		}
-		if (music && g_after_rename) g_after_rename(abs, dst, false);
+		if ((music || books) && g_after_rename) g_after_rename(abs, dst, false);
 		note_write(dst);
 		note_write(abs);   /* it left one name and arrived at another */
 		note("renamed %s", base_of(dst));

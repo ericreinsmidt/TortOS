@@ -5922,8 +5922,9 @@ static void book_file_follows(const char *folder, const char *from, const char *
 }
 
 /* The transfer page renamed a music or audiobook folder or file, by hand or
- * with Tidy names, which may also have renamed the files in the folder: what
- * is kept under the old names follows. An album's cover, from the .media
+ * with Tidy names, which may also have renamed the files in the folder, or a
+ * book to read or its folder in Books, by hand: what is kept under the old
+ * names follows. An album's cover, from the .media
  * beside it; what Album Art remembers of it and a book's place, keyed by the
  * folder's path, for it and any folder in it; and the shelf held in memory,
  * until it is read again on the way out of the screen, so the page's lists
@@ -5959,6 +5960,26 @@ static void muse_after_rename(const char *from, const char *to, bool tidied)
 		/* A rename names a sibling, so the folder is the same on both */
 		snprintf(cfrom, sizeof cfrom, "%.*s", (int)(fbase - frel), frel);
 		book_file_follows(cfrom, fbase + 1, tbase + 1);
+		/* A book to read in Books: its place is kept under its own path, and
+		 * its cover in .media under its file's whole name */
+		if (!strncmp(frel, "Books/", 6)) {
+			char key[LIB_PATH + 16], val[LIB_PATH + 32];
+
+			snprintf(key, sizeof key, "book.%s", frel);
+			if (db_get_str(db_dev(), key, val, sizeof val, "") && val[0]) {
+				db_del(db_dev(), key);
+				snprintf(key, sizeof key, "book.%s", trel);
+				db_set_str(db_dev(), key, val);
+			}
+			for (k = 0; k < 2; k++) {
+				snprintf(cfrom, sizeof cfrom, "%.*s/.media/%s.%s", (int)(fbase - from),
+				         from, fbase + 1, EXT[k]);
+				if (access(cfrom, F_OK) != 0) continue;
+				snprintf(cto, sizeof cto, "%.*s/.media/%s.%s", (int)(fbase - from),
+				         from, tbase + 1, EXT[k]);
+				rename(cfrom, cto);
+			}
+		}
 		fprintf(stderr, "muse: %s is now %s\n", frel, trel);
 		return;
 	}
