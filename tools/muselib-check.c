@@ -147,6 +147,74 @@ static void names(void)
 	                     "Violent Femmes", out, sizeof out) &&
 	      !strcmp(out, "Why Do Birds Sing Deluxe Edition"), "a release folder: got \"%s\"", out);
 	CHECK(!ml_tidy_folder("The Bends", "Radiohead", out, sizeof out), "a tidy folder is left alone");
+
+	/* Names from tags */
+	printf("names from tags\n");
+	{
+		static const struct { const char *in, *want; } cases[] = {
+			{ "this charming man (london)", "This Charming Man (London)" },
+			{ "waiting For My Ruca", "Waiting For My Ruca" },
+			{ "d.J.S", "D.J.S" },
+			{ "Don't Stop", "Don't Stop" },
+			{ "Pigs on the Wing 1", "Pigs on the Wing 1" },
+			{ "RTJ4", "RTJ4" },
+			{ "1979", "1979" },
+		};
+		char s[128];
+		size_t i;
+
+		for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+			snprintf(s, sizeof s, "%s", cases[i].in);
+			ml_fix_case(s);
+			CHECK(!strcmp(s, cases[i].want), "case of \"%s\": \"%s\", wanted \"%s\"",
+			      cases[i].in, s, cases[i].want);
+		}
+	}
+	{
+		static const struct { const char *in, *want; } cases[] = {
+			{ "AC/DC", "AC-DC" },
+			{ "Title: Subtitle", "Title - Subtitle" },
+			{ "What Is It?", "What Is It" },
+			{ "Say \"Hi\"", "Say 'Hi'" },
+			{ "  Spaced   Out  ", "Spaced Out" },
+			{ "Ends In Dots...", "Ends In Dots" },
+			{ ".hidden", "hidden" },
+			{ "A*B<C>D|E", "ABCDE" },
+		};
+		size_t i;
+
+		for (i = 0; i < sizeof cases / sizeof cases[0]; i++)
+			CHECK(ml_safe_name(cases[i].in, out, sizeof out) && !strcmp(out, cases[i].want),
+			      "safe \"%s\": \"%s\", wanted \"%s\"", cases[i].in, out, cases[i].want);
+		CHECK(!ml_safe_name("???", out, sizeof out), "nothing left: false");
+		CHECK(!ml_safe_name("A name too long for it", out, 8), "too long for `out`: false");
+	}
+	CHECK(ml_tag_file_name(2, "I've Lost My Baby", ".mp3", out, sizeof out) &&
+	      !strcmp(out, "02 - I've Lost My Baby.mp3"), "a track from its tags: \"%s\"", out);
+	CHECK(ml_tag_file_name(0, "Stop", ".mp3", out, sizeof out) && !strcmp(out, "Stop.mp3"),
+	      "no number: \"%s\"", out);
+	CHECK(ml_tag_file_name(112, "Long Album", ".flac", out, sizeof out) &&
+	      !strcmp(out, "112 - Long Album.flac"), "a three-digit number: \"%s\"", out);
+	CHECK(!ml_tag_file_name(3, "??", ".mp3", out, sizeof out), "a title with nothing safe: false");
+	{
+		static const struct { const char *in, *want; } cases[] = {
+			{ "A Cabinet Of Curiosities Disc 1", "A Cabinet Of Curiosities" },
+			{ "Some Album (Disc 2)", "Some Album" },
+			{ "Some Album [CD1]", "Some Album" },
+			{ "Some Album - CD 2", "Some Album" },
+			{ "This Charming Man CDM", "This Charming Man" },
+			{ "What I Got CDS", "What I Got" },
+			{ "Discovery", "Discovery" },
+			{ "Disc 1", "Disc 1" },
+			{ "Live At The CD Shop", "Live At The CD Shop" },
+			{ "Strangeways, Here We Come", "Strangeways, Here We Come" },
+		};
+		size_t i;
+
+		for (i = 0; i < sizeof cases / sizeof cases[0]; i++)
+			CHECK(ml_tag_album_name(cases[i].in, out, sizeof out) && !strcmp(out, cases[i].want),
+			      "album \"%s\": \"%s\", wanted \"%s\"", cases[i].in, out, cases[i].want);
+	}
 }
 
 /* One album's names, for #93: what each file is shown as and renamed to. */

@@ -434,6 +434,106 @@ bool ml_tidy_file_in(const char *name, size_t shared, char *out, size_t n)
 	return (size_t)snprintf(out, n, "%s", cut) < n;
 }
 
+void ml_fix_case(char *s)
+{
+	bool upper = false, lower = false, start = true;
+	char *p;
+
+	for (p = s; *p; p++) {
+		if (isupper((unsigned char)*p)) upper = true;
+		if (islower((unsigned char)*p)) lower = true;
+	}
+	if (!lower) return;
+	if (!upper) {
+		for (p = s; *p; p++) {
+			if (start && islower((unsigned char)*p)) *p = (char)toupper((unsigned char)*p);
+			start = *p == ' ' || *p == '(' || *p == '[' || *p == '"';
+		}
+		return;
+	}
+	if (islower((unsigned char)s[0])) s[0] = (char)toupper((unsigned char)s[0]);
+}
+
+bool ml_safe_name(const char *in, char *out, size_t n)
+{
+	size_t k = 0;
+	const unsigned char *p;
+
+	if (!n) return false;
+	for (p = (const unsigned char *)in; *p; p++) {
+		const char *put;
+		char one[2] = { (char)*p, '\0' };
+
+		if (*p < 0x20 || *p == 0x7f || strchr("?*<>|", *p)) continue;
+		put = *p == '/' || *p == '\\' ? "-" : *p == ':' ? " -" : *p == '"' ? "'" : one;
+		for (; *put; put++) {
+			if (*put == ' ' && (k == 0 || out[k - 1] == ' ')) continue;
+			if (k + 1 >= n) { out[k] = '\0'; return false; }
+			out[k++] = *put;
+		}
+	}
+	while (k && (out[k - 1] == ' ' || out[k - 1] == '.')) k--;
+	out[k] = '\0';
+	{
+		size_t lead = 0;
+
+		while (out[lead] == '.' || out[lead] == ' ') lead++;
+		if (lead) memmove(out, out + lead, k - lead + 1);
+	}
+	return out[0] != '\0';
+}
+
+bool ml_tag_file_name(int track, const char *title, const char *ext, char *out, size_t n)
+{
+	char t[256], safe[256];
+
+	snprintf(t, sizeof t, "%s", title);
+	ml_fix_case(t);
+	if (!ml_safe_name(t, safe, sizeof safe)) return false;
+	if (track > 0) return (size_t)snprintf(out, n, "%02d - %s%s", track, safe, ext) < n;
+	return (size_t)snprintf(out, n, "%s%s", safe, ext) < n;
+}
+
+/* A word at the end of `s` (after a space, a dash or a bracket), "Disc 1"
+ * style with its number when `numbered`: its length with what joins it on, 0
+ * when it isn't there */
+static size_t tail_word(const char *s, size_t len, const char *word, bool numbered)
+{
+	size_t w = strlen(word), end = len, i;
+
+	if (end && (s[end - 1] == ')' || s[end - 1] == ']')) end--;
+	i = end;
+	if (numbered) {
+		while (i && isdigit((unsigned char)s[i - 1])) i--;
+		if (i == end) return 0;
+		while (i && s[i - 1] == ' ') i--;
+	}
+	if (i < w || strncasecmp(s + i - w, word, w)) return 0;
+	i -= w;
+	if (i && isalnum((unsigned char)s[i - 1])) return 0;
+	while (i && (s[i - 1] == ' ' || s[i - 1] == '-' || s[i - 1] == '(' || s[i - 1] == '[')) i--;
+	return i ? len - i : 0;
+}
+
+bool ml_tag_album_name(const char *album, char *out, size_t n)
+{
+	static const struct { const char *word; bool numbered; } tails[] = {
+		{ "Disc", true }, { "Disk", true }, { "CD", true }, { "CDM", false }, { "CDS", false },
+	};
+	char a[256];
+	size_t len, cut, k;
+
+	snprintf(a, sizeof a, "%s", album);
+	len = strlen(a);
+	for (k = 0; k < sizeof tails / sizeof tails[0]; k++)
+		if ((cut = tail_word(a, len, tails[k].word, tails[k].numbered))) {
+			len -= cut;
+			a[len] = '\0';
+			break;
+		}
+	return ml_safe_name(a, out, n);
+}
+
 /* How much of a path is its folder: "A/B/c.mp3" is 3, "c.mp3" is 0. */
 static size_t dir_len(const char *path)
 {
