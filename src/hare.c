@@ -1,11 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* See hare.h for what this is and what the PIN is worth. */
+#include <ctype.h>
 #include <dirent.h>
 #include <stdarg.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 
 #include <sys/stat.h>
@@ -14,6 +16,7 @@
 
 #include "hare.h"
 #include "muselib.h"
+#include "tags.h"
 #include "xfer.h"
 
 #define PIN_LEN        4
@@ -298,16 +301,26 @@ void hare_set_after_rename(void (*fn)(const char *from, const char *to, bool tid
 
 /* ---- Tidy names --------------------------------------------------------
  *
- * A music or audiobook folder's names as the shelf shows them, made real on
- * the card: its tracks' and its own (muselib's ml_tidy_file and
- * ml_tidy_folder, the shelf's own rules, so the two cannot disagree). GET
- * lists what would change and POST changes it. A name that would land on one
- * already there, or on another track's new one, is skipped and never
- * overwritten. Files first, the folder last, and the launcher told of the
- * folder's new name to move what it keeps under the old one. */
+ * A music or audiobook folder's names made right on the card, its tracks'
+ * and its own. GET lists what would change and POST changes it. A name that
+ * would land on one already there, or on another track's new one, is skipped
+ * and never overwritten. Files first, the folder last, and the launcher told
+ * of each rename to move what it keeps under the old name.
+ *
+ * In Music the names come from the tracks' tags, which keep what a file name
+ * throws away ("02 - I've Lost My Baby.mp3", not "02-fleetwood_mac-ive_lost
+ * _my_baby-mhq.mp3"), and the folder is its album's. An album on more than
+ * one disc has the disc in each name, "2-01 - Title.mp3", and tracks in a
+ * disc's own folder ("Disc 1", "CD2") come up into the album's: Muse reads an
+ * album's tracks and no folder inside it, so in a folder of their own they
+ * were an album called "Disc 1". A track with no title in its tags,
+ * and every name in Audiobooks, whose tags name the book rather than the
+ * file, go by the shelf's own rules for names (muselib's ml_tidy_file and
+ * ml_tidy_folder). */
 #define TIDY_MAX 400
 typedef struct {
-	char from[XFER_NAME_MAX + 1], to[XFER_NAME_MAX + 1];
+	/* inside the folder: "Disc 2/" in front for a track in a disc's own */
+	char from[XFER_NAME_MAX + 16], to[XFER_NAME_MAX + 16];
 	bool folder, skip;
 } tidy_item;
 
@@ -346,61 +359,195 @@ static int tidy_by_from(const void *a, const void *b)
 	return strcmp(((const tidy_item *)a)->from, ((const tidy_item *)b)->from);
 }
 
+/* A disc's own folder inside an album, "Disc 2", "Disk 2", "CD2", "CD 2": its
+ * number, 0 for any other folder */
+static int disc_folder(const char *name)
+{
+	static const char *const words[] = { "Disc", "Disk", "CD" };
+	size_t k;
+
+	for (k = 0; k < sizeof words / sizeof words[0]; k++) {
+		size_t w = strlen(words[k]);
+		const char *p = name + w;
+		char *end;
+		long d;
+
+		if (strncasecmp(name, words[k], w)) continue;
+		while (*p == ' ') p++;
+		d = strtol(p, &end, 10);
+		if (end != p && !*end && d > 0 && d < 100) return (int)d;
+	}
+	return 0;
+}
+
+/* The number a file's name starts with, as a track: "07-..." is 7, and three
+ * digits are a disc and a track, "203-..." disc 2's third. 0 for none. */
+static int name_number(const char *name, int *disc)
+{
+	int k = 0, v = 0;
+
+	while (isdigit((unsigned char)name[k])) v = v * 10 + (name[k++] - '0');
+	if (!k || k > 3 || !name[k]) return 0;
+	if (k == 3 && name[0] != '0') { if (disc) *disc = name[0] - '0'; return v % 100; }
+	return v;
+}
+
+/* A track found for the plan: where it is in the folder, and what its tags
+ * say about it */
+typedef struct {
+	char rel[XFER_NAME_MAX + 16];
+	int  in_disc, disc, track;
+	char title[128], album[128];
+	bool tagged;
+} tidy_track;
+
 /* What Tidy names would do to the folder at `abs`, or -1 when it can't be read */
 static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int max)
 {
+	static tidy_track tr[TIDY_MAX];
 	const char *base = strrchr(abs, '/') + 1;
 	size_t plen = (size_t)(base - 1 - abs);
-	char path[XFER_PATH_MAX], artist[XFER_NAME_MAX + 1] = "";
-	struct stat st;
+	bool music = !strcmp(rt->name, "music");
+	char path[XFER_PATH_MAX + 32], artist[XFER_NAME_MAX + 1] = "", sub[16][XFER_NAME_MAX + 1];
+	struct stat st, sf;
 	struct dirent *e;
-	const char *files[TIDY_MAX];
+	const char *loose[TIDY_MAX];
 	size_t shared;
 	DIR *d;
-	int n = 0, all = 0, i, k;
+	int n = 0, nt = 0, nsub = 0, nloose = 0, ndirs = 0, i, k, discs[100] = { 0 }, ndiscs = 0;
 
+	if (max > TIDY_MAX) max = TIDY_MAX;
 	if (!(d = opendir(abs))) return -1;
-	/* Every track first, since what they all start with is left off each
-	 * (#93) and the shelf has to agree: the same files the scan reads */
-	while ((e = readdir(d)) && all < max - 1 && all < TIDY_MAX) {
-		if (e->d_name[0] == '.' || !ml_is_audio(e->d_name)) continue;
-		snprintf(it[all].from, sizeof it[all].from, "%s", e->d_name);
-		files[all] = it[all].from;
-		all++;
+	/* The tracks, and in Music a disc's own folders inside the album */
+	while ((e = readdir(d)) && nt < max - 1) {
+		if (e->d_name[0] == '.') continue;
+		if (ml_is_audio(e->d_name)) {
+			memset(&tr[nt], 0, sizeof tr[nt]);
+			snprintf(tr[nt].rel, sizeof tr[nt].rel, "%s", e->d_name);
+			nt++;
+		} else if (snprintf(path, sizeof path, "%s/%s", abs, e->d_name) < (int)sizeof path &&
+		           stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
+			ndirs++;
+			if (music && nsub < 16 && disc_folder(e->d_name))
+				snprintf(sub[nsub++], sizeof sub[0], "%s", e->d_name);
+		}
 	}
 	closedir(d);
-	shared = ml_shared_prefix(files, all);
-	for (i = 0; i < all; i++) {
-		char to[XFER_NAME_MAX + 1];
-
-		if (!ml_tidy_file_in(it[i].from, shared, to, sizeof to) || !xfer_name_ok(to))
+	/* No music in it and no folder that could hold some, like a download
+	 * that never finished: nothing to tidy, the folder's name included */
+	if (!nt && !ndirs) return 0;
+	for (k = 0; k < nsub; k++) {
+		if (snprintf(path, sizeof path, "%s/%s", abs, sub[k]) >= (int)sizeof path ||
+		    !(d = opendir(path)))
 			continue;
-		if (n != i) memcpy(it[n].from, it[i].from, sizeof it[n].from);
-		snprintf(it[n].to, sizeof it[n].to, "%s", to);
+		while ((e = readdir(d)) && nt < max - 1) {
+			if (e->d_name[0] == '.' || !ml_is_audio(e->d_name)) continue;
+			memset(&tr[nt], 0, sizeof tr[nt]);
+			if (snprintf(tr[nt].rel, sizeof tr[nt].rel, "%s/%s", sub[k], e->d_name) >=
+			    (int)sizeof tr[nt].rel)
+				continue;
+			tr[nt].in_disc = disc_folder(sub[k]);
+			nt++;
+		}
+		closedir(d);
+	}
+	/* Their tags, in Music; the number and disc in a name where tags have none */
+	for (i = 0; i < nt; i++) {
+		const char *file = strrchr(tr[i].rel, '/') ? strrchr(tr[i].rel, '/') + 1 : tr[i].rel;
+		int disc = 0, num = name_number(file, &disc);
+
+		if (music && snprintf(path, sizeof path, "%s/%s", abs, tr[i].rel) < (int)sizeof path) {
+			file_tags t;
+
+			if (tags_read(path, &t) && t.title[0]) {
+				tr[i].tagged = true;
+				snprintf(tr[i].title, sizeof tr[i].title, "%s", t.title);
+				snprintf(tr[i].album, sizeof tr[i].album, "%s", t.album);
+				tr[i].track = t.track;
+				tr[i].disc = t.disc;
+			}
+		}
+		if (!tr[i].track) tr[i].track = num;
+		if (!tr[i].disc) tr[i].disc = tr[i].in_disc ? tr[i].in_disc : disc;
+		if (tr[i].tagged && tr[i].disc > 0 && tr[i].disc < 100 && !discs[tr[i].disc]++) ndiscs++;
+	}
+	/* Each track's new name: from its tags, the disc in front when the album
+	 * is on more than one, in the album's own folder; or by the shelf's
+	 * rules, where it is */
+	for (i = 0; i < nt; i++)
+		if (!tr[i].tagged && !strchr(tr[i].rel, '/')) loose[nloose++] = tr[i].rel;
+	shared = ml_shared_prefix(loose, nloose);
+	for (i = 0; i < nt && n < max - 1; i++) {
+		const char *file = strrchr(tr[i].rel, '/') ? strrchr(tr[i].rel, '/') + 1 : tr[i].rel;
+		const char *dot = strrchr(file, '.');
+		char name[XFER_NAME_MAX + 1], ext[16];
+		int dl = (int)(file - tr[i].rel);
+
+		if (tr[i].tagged) {
+			snprintf(ext, sizeof ext, "%s", dot ? dot : "");
+			for (k = 0; ext[k]; k++) ext[k] = (char)tolower((unsigned char)ext[k]);
+			if (!ml_tag_file_name(tr[i].track, tr[i].title, ext, name, sizeof name)) continue;
+			if (ndiscs > 1 && tr[i].disc > 0 && tr[i].track > 0)
+				snprintf(it[n].to, sizeof it[n].to, "%d-%s", tr[i].disc, name);
+			else
+				snprintf(it[n].to, sizeof it[n].to, "%s", name);
+		} else {
+			if (!ml_tidy_file_in(file, dl ? 0 : shared, name, sizeof name)) continue;
+			snprintf(it[n].to, sizeof it[n].to, "%.*s%s", dl, tr[i].rel, name);
+		}
+		file = strrchr(it[n].to, '/') ? strrchr(it[n].to, '/') + 1 : it[n].to;
+		if (!strcmp(it[n].to, tr[i].rel) || !xfer_name_ok(file)) continue;
+		memcpy(it[n].from, tr[i].rel, sizeof it[n].from);   /* the same size */
 		it[n].folder = false;
 		n++;
 	}
 	qsort(it, (size_t)n, sizeof *it, tidy_by_from);
 	for (i = 0; i < n; i++) {
-		/* A name too long for the card's paths is skipped, like one taken */
-		it[i].skip = snprintf(path, sizeof path, "%s/%s", abs, it[i].to) >= (int)sizeof path ||
-		             stat(path, &st) == 0;
+		/* A name too long for the card's paths is skipped, like one taken;
+		 * one taken by the same file, as when only its capitals change on
+		 * the card's FAT, is not taken */
+		it[i].skip = snprintf(path, sizeof path, "%s/%s", abs, it[i].to) >= (int)sizeof path;
+		if (!it[i].skip && stat(path, &st) == 0) {
+			char from[XFER_PATH_MAX + 32];
+
+			snprintf(from, sizeof from, "%s/%s", abs, it[i].from);
+			it[i].skip = stat(from, &sf) != 0 || sf.st_ino != st.st_ino || sf.st_dev != st.st_dev;
+		}
 		for (k = 0; k < i && !it[i].skip; k++)
-			if (!it[k].skip && !strcmp(it[k].to, it[i].to)) it[i].skip = true;
+			if (!it[k].skip && !strcasecmp(it[k].to, it[i].to)) it[i].skip = true;
 	}
-	/* The folder, by its artist when it sits in one: Music/<artist>/<album> */
+	/* The folder: its album's name, the one most of its tracks' tags give;
+	 * or by its artist when it sits in one, Music/<artist>/<album> */
 	if (plen > strlen(rt->path)) {
 		const char *pb = abs + plen;
 
 		while (pb > abs && pb[-1] != '/') pb--;
 		snprintf(artist, sizeof artist, "%.*s", (int)(abs + plen - pb), pb);
 	}
-	if (ml_tidy_folder(base, artist[0] ? artist : NULL, it[n].to, sizeof it[n].to) &&
-	    xfer_name_ok(it[n].to)) {
+	it[n].to[0] = '\0';
+	{
+		int best = 0, b = -1;
+
+		for (i = 0; i < nt; i++) {
+			int c = 0;
+
+			if (!tr[i].tagged || !tr[i].album[0]) continue;
+			for (k = 0; k < nt; k++) c += tr[k].tagged && !strcmp(tr[k].album, tr[i].album);
+			if (c > best) { best = c; b = i; }
+		}
+		if (b >= 0 && ml_tag_album_name(tr[b].album, it[n].to, sizeof it[n].to) &&
+		    !strcmp(it[n].to, base))
+			it[n].to[0] = '\0';                 /* already its album's name */
+		else if (b < 0 && !ml_tidy_folder(base, artist[0] ? artist : NULL, it[n].to, sizeof it[n].to))
+			it[n].to[0] = '\0';
+	}
+	if (it[n].to[0] && xfer_name_ok(it[n].to)) {
 		snprintf(it[n].from, sizeof it[n].from, "%s", base);
 		it[n].folder = true;
 		it[n].skip = snprintf(path, sizeof path, "%.*s/%s", (int)plen, abs, it[n].to) >=
-		             (int)sizeof path || stat(path, &st) == 0;
+		             (int)sizeof path;
+		if (!it[n].skip && stat(path, &st) == 0)
+			it[n].skip = stat(abs, &sf) != 0 || sf.st_ino != st.st_ino || sf.st_dev != st.st_dev;
 		n++;
 	}
 	return n;
@@ -1470,7 +1617,22 @@ static void on_request(httpd_req *r, bool done, void *ctx)
 					skipped++;
 					continue;
 				}
-				if (rename(from, to) == 0) renamed++; else skipped++;
+				if (rename(from, to) == 0) {
+					renamed++;
+					if (g_after_rename) g_after_rename(from, to, false);
+				} else {
+					skipped++;
+				}
+			}
+			/* A disc's old folder that a rename has emptied ("CD1" when its
+			 * tracks went to "Disc 1") goes; a full one stays */
+			for (i = 0; i < n; i++) {
+				char *slash;
+
+				if (it[i].skip || it[i].folder || !strchr(it[i].from, '/') ||
+				    snprintf(from, sizeof from, "%s/%s", abs, it[i].from) >= (int)sizeof from)
+					continue;
+				if ((slash = strrchr(from, '/'))) { *slash = '\0'; rmdir(from); }
 			}
 			snprintf(from, sizeof from, "%s", abs);
 			for (i = 0; i < n; i++) {
@@ -1483,17 +1645,16 @@ static void on_request(httpd_req *r, bool done, void *ctx)
 				if (rename(from, to) == 0) {
 					renamed++;
 					note_write(from);
+					if (g_after_rename) g_after_rename(from, to, false);
 					snprintf(abs, sizeof abs, "%s", to);
 				} else {
 					skipped++;
 				}
 			}
-			/* Once, whatever was renamed: the folder's old path and its new */
-			if (renamed && g_after_rename) g_after_rename(from, abs, true);
 			note_write(abs);
 			note("tidied %d names in %s", renamed, base_of(abs));
 		}
-		j.cap = 512 + (size_t)n * (2 * XFER_NAME_MAX + 64);
+		j.cap = 512 + (size_t)n * (4 * sizeof it[0].from + 64);
 		if (!(j.p = malloc(j.cap))) { httpd_reply_status(r, 500, "out of memory"); return; }
 		if (apply) {
 			jfmt(&j, "{\"renamed\":%d,\"skipped\":%d,\"folder\":", renamed, skipped);

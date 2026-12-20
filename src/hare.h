@@ -55,10 +55,11 @@ void hare_set_before_delete(void (*fn)(const char *abs));
 /* Called with the old and new absolute paths of a music or audiobook folder or
  * file after the page renamed it, so the launcher can move what it keeps under
  * the old name: the cover in .media, Album Art's memory of it, an audiobook's
- * place, and the tracks' paths on the shelf it holds. Tidy names passes the
- * folder, the same path twice when only its files were renamed, and `tidied`,
- * which says the files in it may have been renamed too (by ml_tidy_file).
- * Unset, nothing is told. */
+ * place, and the tracks' paths on the shelf it holds. Tidy names tells it of
+ * each file it renamed or moved up out of a disc's folder, then of the folder, so
+ * `tidied` is false from it as from a rename by hand; true says the files in
+ * a folder may have been renamed by ml_tidy_file and are to be found again
+ * by that rule. Unset, nothing is told. */
 void hare_set_after_rename(void (*fn)(const char *from, const char *to, bool tidied));
 
 /* Box art for the web page, which the launcher answers because it knows the
