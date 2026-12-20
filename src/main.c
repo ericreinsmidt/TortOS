@@ -10510,12 +10510,11 @@ static struct {
 	 * the first time the list opens, not with the book */
 	struct { int chapter; char name[100]; } *toc;
 	int        ntoc;
-	/* autoread, over the chapter laid out: its lines' times and its
-	 * screenfuls from where it started (src/readpage.h), and how far into
-	 * the chapter's reading it is */
+	/* autoread, over the chapter laid out: its lines' times
+	 * (src/readpage.h), how far into the chapter's reading it is, and where
+	 * the page stood when it started, which it does not scroll back above */
 	bool       auto_on, auto_run;
-	double    *auto_at, auto_clock;
-	int       *auto_tops, auto_n;
+	double    *auto_at, auto_clock, auto_from;
 } g_tx = { .chapter = -1, .first = -1, .last = -1 };
 
 static TTF_Font *tx_face(bool heading, bool italic)
@@ -10627,9 +10626,7 @@ static void tx_chapter_free(void)
 	free(g_tx.row);
 	g_tx.row = NULL;
 	free(g_tx.auto_at);
-	free(g_tx.auto_tops);
 	g_tx.auto_at = NULL;
-	g_tx.auto_tops = NULL;
 	g_tx.auto_on = g_tx.auto_run = false;
 	epub_text_free(&g_tx.text);
 	rp_free(&g_tx.lines);
@@ -10932,9 +10929,10 @@ static void tx_draw(app *a, const rs_colors *col)
 	int bottom = tx_bottom_line(g_tx.to), i, k;
 	const rp_line *last = &g_tx.lines.lines[bottom];
 	/* only what will be wholly in view once the page stops, so no line is
-	 * cut at the bottom on the way there either */
+	 * cut at the bottom on the way there either; while autoread scrolls the
+	 * page never stops, and lines come in and go out at the edges */
 	SDL_Rect clip = { 0, TX_MARGIN_Y, TORTOS_SCREEN_W,
-	                  (int)(last->y + tx_line_h(bottom) - g_tx.to) };
+	                  g_tx.auto_on ? TX_VIEW_H : (int)(last->y + tx_line_h(bottom) - g_tx.to) };
 
 	SDL_SetRenderDrawColor(r, page.r, page.g, page.b, 255);
 	SDL_RenderClear(r);
@@ -10949,7 +10947,7 @@ static void tx_draw(app *a, const rs_colors *col)
 		if (y + tx_line_h(i) <= clip.y || y >= clip.y + clip.h) continue;
 		/* a line above the top once the page has stopped: its letters' tails
 		 * hang below its line and would show at the top edge */
-		if (g_tx.y == g_tx.to && y < clip.y) continue;
+		if (g_tx.y == g_tx.to && !g_tx.auto_on && y < clip.y) continue;
 		if (!g_tx.row[i].made) tx_row_make(r, i);
 		for (k = 0; k < g_tx.row[i].n; k++) {
 			tx_piece *p = &g_tx.row[i].piece[k];
@@ -10963,81 +10961,18 @@ static void tx_draw(app *a, const rs_colors *col)
 	tx_draw_thread(r, page, ink, accent);
 }
 
-/* The band's height: two lines of body text */
-static int tx_band(void)
-{
-	return g_tx.line_h * 2;
-}
-
-/* Where autoread is now */
-static void tx_auto_where(rp_sweep *sw)
+/* Where autoread's page stands: the line being read held halfway down the
+ * screen once the reading has come that far, never above where it started
+ * and never past the chapter's last screenful (Eric, 2026-12-20). `line` is
+ * the line being read. */
+static double tx_auto_top(int *line)
 {
 	rp_box box = tx_box();
+	double y = rp_read_y(&g_tx.lines, &box, g_tx.auto_at, g_tx.auto_clock, line) - TX_VIEW_H / 2.0;
+	double last = tx_last_top();
 
-	rp_sweep_at(&g_tx.lines, &box, g_tx.auto_at, g_tx.auto_tops, g_tx.auto_n, g_tx.auto_clock,
-	            tx_band(), sw);
-}
-
-/* Screenful `k` of autoread's, as it stands on the screen, inside `clip` */
-static void tx_draw_screen(SDL_Renderer *r, int k, SDL_Rect clip, SDL_Color ink, SDL_Color accent)
-{
-	int from = g_tx.auto_tops[k], to = g_tx.auto_tops[k + 1], top = g_tx.lines.lines[from].y, i, j;
-
-	if (clip.h <= 0) return;
-	SDL_RenderSetClipRect(r, &clip);
-	for (i = from; i < to; i++) {
-		const rp_line *l = &g_tx.lines.lines[i];
-		int y = TX_MARGIN_Y + l->y - top;
-
-		if (y + tx_line_h(i) <= clip.y || y >= clip.y + clip.h) continue;
-		if (!g_tx.row[i].made) tx_row_make(r, i);
-		for (j = 0; j < g_tx.row[i].n; j++) {
-			tx_piece *p = &g_tx.row[i].piece[j];
-			SDL_Color c = l->heading ? accent : ink;
-
-			SDL_SetTextureColorMod(p->tex, c.r, c.g, c.b);
-			SDL_RenderCopy(r, p->tex, NULL, &(SDL_Rect){ TX_MARGIN_X + p->x, y + p->y, p->w, p->h });
-		}
-	}
-	SDL_RenderSetClipRect(r, NULL);
-}
-
-/* The page while autoread is on: the screenful coming above the sweep line,
- * the band, and below it the one being read; before the sweep has come onto
- * the first, that one whole */
-static void tx_draw_auto(app *a, const rs_colors *col)
-{
-	SDL_Renderer *r = a->r;
-	SDL_Color page = tx_color(col->page), ink = tx_color(col->text), accent = tx_color(col->accent);
-	int view_bottom = TX_MARGIN_Y + TX_VIEW_H, keep_from, keep_to, i;
-	rp_sweep sw;
-
-	tx_auto_where(&sw);
-	SDL_SetRenderDrawColor(r, page.r, page.g, page.b, 255);
-	SDL_RenderClear(r);
-	if (sw.sweep < 0) {
-		tx_draw_screen(r, 0, (SDL_Rect){ 0, TX_MARGIN_Y, TORTOS_SCREEN_W, TX_VIEW_H }, ink, accent);
-		keep_from = 0;
-		keep_to = 1;
-	} else {
-		int ys = TX_MARGIN_Y + (int)(sw.y + 0.5), below = ys + tx_band();
-
-		if (sw.sweep + 1 < g_tx.auto_n)
-			tx_draw_screen(r, sw.sweep + 1, (SDL_Rect){ 0, TX_MARGIN_Y, TORTOS_SCREEN_W, ys - TX_MARGIN_Y },
-			               ink, accent);
-		tx_draw_screen(r, sw.sweep, (SDL_Rect){ 0, below, TORTOS_SCREEN_W, view_bottom - below }, ink, accent);
-		if (ys < TORTOS_SCREEN_H - 8) {
-			SDL_SetRenderDrawColor(r, accent.r, accent.g, accent.b, 255);
-			SDL_RenderFillRect(r, &(SDL_Rect){ TX_MARGIN_X, ys - 1, TX_W, 3 });
-		}
-		keep_from = sw.sweep;
-		keep_to = sw.sweep + 2 < g_tx.auto_n ? sw.sweep + 2 : g_tx.auto_n;
-	}
-	/* lines of other screenfuls let go of their textures */
-	for (i = 0; i < g_tx.lines.nlines; i++)
-		if (g_tx.row[i].made && (i < g_tx.auto_tops[keep_from] || i >= g_tx.auto_tops[keep_to]))
-			tx_row_free(&g_tx.row[i]);
-	tx_draw_thread(r, page, ink, accent);
+	if (y < g_tx.auto_from) y = g_tx.auto_from;
+	return y < last ? y : last;
 }
 
 /* Where the book was left: its chapter and the line holding the byte kept,
@@ -11103,53 +11038,44 @@ static void tx_relayout(void)
 	g_tx.y = g_tx.to = i > 0 ? (g_tx.lines.lines[i].y < last ? g_tx.lines.lines[i].y : last) : 0;
 }
 
-/* Autoread started over the chapter laid out, its screenfuls from the line at
- * the top of the screen and the reader at line `line`, running or paused */
+/* Autoread started over the chapter laid out, from where the page stands
+ * and the reader at line `line`, running or paused */
 static bool tx_auto_start(int line, int speed, bool run)
 {
 	int n = g_tx.lines.nlines, top = tx_top_line(g_tx.to);
-	rp_box box = tx_box();
 
 	free(g_tx.auto_at);
-	free(g_tx.auto_tops);
 	g_tx.auto_at = malloc((size_t)(n + 1) * sizeof *g_tx.auto_at);
-	g_tx.auto_tops = malloc((size_t)(n - top + 1) * sizeof *g_tx.auto_tops);
-	if (!g_tx.auto_at || !g_tx.auto_tops) {
-		free(g_tx.auto_at);
-		free(g_tx.auto_tops);
-		g_tx.auto_at = NULL;
-		g_tx.auto_tops = NULL;
+	if (!g_tx.auto_at) {
 		g_tx.auto_on = g_tx.auto_run = false;
 		return false;
 	}
 	rp_line_times(&g_tx.text, &g_tx.lines, speed, g_tx.auto_at);
-	g_tx.auto_n = rp_screens(&g_tx.lines, &box, top, TX_VIEW_H, g_tx.auto_tops);
 	if (line < top) line = top;
 	if (line >= n) line = n - 1;
 	g_tx.auto_clock = g_tx.auto_at[line];
+	g_tx.auto_from = g_tx.lines.lines[top].y;
 	g_tx.auto_on = true;
 	g_tx.auto_run = run;
 	g_tx.moved = true;
-	g_tx.y = g_tx.to = g_tx.lines.lines[top].y;
-	fprintf(stderr, "lore: autoread in chapter %d from line %d at %d words a minute, %d screenfuls\n",
-	        g_tx.chapter + 1, line + 1, speed, g_tx.auto_n);
+	g_tx.y = g_tx.to = tx_auto_top(NULL);
+	fprintf(stderr, "lore: autoread in chapter %d from line %d at %d words a minute\n",
+	        g_tx.chapter + 1, line + 1, speed);
 	return true;
 }
 
-/* Autoread stopped, the screenful being read shown whole, as far down as the
- * column goes */
+/* Autoread stopped, the page settling on the first line wholly in view */
 static void tx_auto_stop(void)
 {
 	double last;
 
 	if (!g_tx.auto_on) return;
 	free(g_tx.auto_at);
-	free(g_tx.auto_tops);
 	g_tx.auto_at = NULL;
-	g_tx.auto_tops = NULL;
 	g_tx.auto_on = g_tx.auto_run = false;
 	last = tx_last_top();
-	if (g_tx.to > last) g_tx.y = g_tx.to = last;
+	g_tx.to = g_tx.lines.lines[tx_top_line(g_tx.to)].y;
+	if (g_tx.to > last) g_tx.to = last;
 }
 
 /* The chapters with words, each by its first heading or else its first
@@ -11296,6 +11222,7 @@ static muse_exit lore_text_screen(app *a, int al)
 	bool dirty = true;
 	Uint32 t0 = SDL_GetTicks(), t_fonts, moved = 0, auto_tick = SDL_GetTicks();
 	int auto_drawn = -1;
+	Uint32 auto_saved = SDL_GetTicks();
 
 	tx_close();
 	db_get_str(db_dev(), RS_KEY_FONT, val, sizeof val, "");
@@ -11411,10 +11338,10 @@ static muse_exit lore_text_screen(app *a, int al)
 
 				/* autoread's reader, by the words, to pick up from after */
 				if (g_tx.auto_on) {
-					rp_sweep sw;
+					int line;
 
-					tx_auto_where(&sw);
-					reading = g_tx.lines.lines[sw.line].from;
+					tx_auto_top(&line);
+					reading = g_tx.lines.lines[line].from;
 				}
 
 				if (row == 0) {
@@ -11465,8 +11392,12 @@ static muse_exit lore_text_screen(app *a, int al)
 				dirty = true;
 			}
 			if (mode != TX_OPTIONS && a->in.pressed[IN_ACCEPT]) {
-				if (g_tx.auto_on) g_tx.auto_run = !g_tx.auto_run;
-				else              tx_auto_start(tx_top_line(g_tx.to), speed, true);
+				if (g_tx.auto_on) {
+					g_tx.auto_run = !g_tx.auto_run;
+					if (!g_tx.auto_run) tx_save(key, kept, sizeof kept, al, gen);
+				} else {
+					tx_auto_start(tx_top_line(g_tx.to), speed, true);
+				}
 				dirty = true;
 			}
 			/* moving by hand stops autoread first */
@@ -11488,9 +11419,10 @@ static muse_exit lore_text_screen(app *a, int al)
 		if (g_tx.chapter < 0 && !tx_goto(c, 1, false)) break;   /* gone from under it */
 
 		/* Autoread's clock, a tenth of a second a turn at most so a stall does
-		 * not skip lines. Each screenful as it comes is the place; past the
-		 * chapter's last line the next is laid out and read from its first, and
-		 * past the book's it stops there, finished. */
+		 * not skip lines. The page follows the reading, drawn again whenever it
+		 * has moved a pixel, and the place is kept every half minute; past the
+		 * chapter's last line the next is laid out and read from its first,
+		 * and past the book's it stops there, finished. */
 		{
 			Uint32 now = SDL_GetTicks();
 
@@ -11512,22 +11444,17 @@ static muse_exit lore_text_screen(app *a, int al)
 						fprintf(stderr, "lore: autoread came to the book's end\n");
 					}
 					tx_save(key, kept, sizeof kept, al, gen);
+					auto_saved = now;
 					auto_drawn = -1;
 					dirty = true;
 				}
 				if (g_tx.auto_on) {
-					rp_sweep sw;
-					int at, top;
-
-					tx_auto_where(&sw);
-					top = g_tx.lines.lines[g_tx.auto_tops[sw.screen]].y;
-					if (top != g_tx.to) {
-						g_tx.y = g_tx.to = top;
+					g_tx.y = g_tx.to = tx_auto_top(NULL);
+					if ((int)(g_tx.y + 0.5) != auto_drawn) { auto_drawn = (int)(g_tx.y + 0.5); dirty = true; }
+					if (now - auto_saved > 30000) {
 						tx_save(key, kept, sizeof kept, al, gen);
+						auto_saved = now;
 					}
-					/* drawn again once the sweep has moved a pixel */
-					at = (sw.sweep + 1) * 100000 + (int)(sw.y + 0.5);
-					if (at != auto_drawn) { auto_drawn = at; dirty = true; }
 				}
 			}
 			auto_tick = now;
@@ -11552,8 +11479,7 @@ static muse_exit lore_text_screen(app *a, int al)
 		if (dirty || touched) {
 			Uint32 osd;
 
-			if (g_tx.auto_on) tx_draw_auto(a, col);
-			else              tx_draw(a, col);
+			tx_draw(a, col);
 			if (mode != TX_READ) {
 				snprintf(speed_label, sizeof speed_label, "%d words a minute", speed);
 				value[0] = rf->label;
