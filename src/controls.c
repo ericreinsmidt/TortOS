@@ -15,6 +15,7 @@ static const char *const NAMES[CTL_PAGES] = {
 	[CTL_SHELF]    = "On the shelf",
 	[CTL_GAME]     = "In a game",
 	[CTL_MUSE]     = "In Muse",
+	[CTL_BOOK]     = "In a book",
 	[CTL_ANYWHERE] = "Anywhere",
 };
 
@@ -131,6 +132,23 @@ static int muse(menu_row *out)
 	return n;
 }
 
+/* A book to read in Lore (#110), in Muse's order: A, then the shoulders, then
+ * the pad. Five rows are all that fit, and the book's page has six controls,
+ * so Up/Down for a line is the one left off: it is what anyone tries first,
+ * and the Moving page names it. Eric's pick of two, 2026-12-20. X's value
+ * says what the bars show rather than calling them bars. */
+static int book(menu_row *out)
+{
+	int n = 0;
+
+	out[n++] = (menu_row){ "A",          "Autoread or pause",   false };
+	out[n++] = (menu_row){ "L1/R1",      "Chapter",             false };
+	out[n++] = (menu_row){ "Left/Right", "A page",              false };
+	out[n++] = (menu_row){ "X",          "Place and time left", false };
+	out[n++] = (menu_row){ "Y",          "Options",             false };
+	return n;
+}
+
 static int anywhere(menu_row *out)
 {
 	int n = 0;
@@ -156,6 +174,7 @@ int ctl_rows(ctl_page p, ctl_dir dir, menu_row *out)
 	case CTL_SHELF:    n = shelf(dir, out);  break;
 	case CTL_GAME:     n = game(out);        break;
 	case CTL_MUSE:     n = muse(out);        break;
+	case CTL_BOOK:     n = book(out);        break;
 	case CTL_ANYWHERE: n = anywhere(out);    break;
 	default:           n = moving(dir, out); break;
 	}

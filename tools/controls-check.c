@@ -238,12 +238,32 @@ static void direction_changes_the_shelf(void)
 	ck(nc > 0, "Cubic has a page at all");
 }
 
+/* A book's page in Lore (#110) names the buttons its bars and options do not
+ * all show: L1/R1 for a chapter is on no screen of the book at all. */
+static void the_book_page(void)
+{
+	static const char *const want[][2] = {
+		{ "A", "Autoread or pause" }, { "L1/R1", "Chapter" },
+		{ "Left/Right", "A page" }, { "X", "Place and time left" },
+		{ "Y", "Options" },
+	};
+	menu_row rows[CTL_MAX_ROWS];
+	int n = ctl_rows(CTL_BOOK, CTL_HORIZONTAL, rows), i;
+
+	printf("a book's page\n");
+	ck(!strcmp(ctl_page_name(CTL_BOOK), "In a book"), "it is called In a book");
+	ck(n == 7, "five buttons, the rule and the footer");
+	for (i = 0; i < 5 && i < n; i++)
+		ck(rows[i].label && rows[i].value && !strcmp(rows[i].label, want[i][0]) &&
+		   !strcmp(rows[i].value, want[i][1]), "a book's button, in Muse's order");
+}
+
 static void pages_are_named(void)
 {
 	int p, q;
 
 	printf("the pages\n");
-	ck(CTL_PAGES == 5, "five pages");
+	ck(CTL_PAGES == 6, "six pages");
 	for (p = 0; p < CTL_PAGES; p++) {
 		ck(ctl_page_name((ctl_page)p) && ctl_page_name((ctl_page)p)[0],
 		   "every page is named");
@@ -260,6 +280,7 @@ int main(void)
 {
 	printf("controls: what MENU > Controls says\n");
 	pages_are_named();
+	the_book_page();
 	direction_changes_the_shelf();
 	for (int d = 0; d < 2; d++) {
 		pixel = d == 1;

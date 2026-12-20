@@ -26,11 +26,12 @@
  * tools/controls-check.c can link it and read what these pages contain
  * without a renderer. */
 
-/* Five pages, because six rows is what a panel holds under its heading and
+/* Six pages, because six rows is what a panel holds under its heading and
  * the shelf's seven buttons do not fit on one: the pad and the shoulders move
- * you, the face buttons act on what you moved to. */
+ * you, the face buttons act on what you moved to. A book's page in Lore has
+ * its own since #110, after Muse's. */
 typedef enum {
-	CTL_MOVING, CTL_SHELF, CTL_GAME, CTL_MUSE, CTL_ANYWHERE, CTL_PAGES
+	CTL_MOVING, CTL_SHELF, CTL_GAME, CTL_MUSE, CTL_BOOK, CTL_ANYWHERE, CTL_PAGES
 } ctl_page;
 
 /* Which way the shelves run - UI Direction, as cards.h stores it. */
