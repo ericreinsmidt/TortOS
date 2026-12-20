@@ -56,12 +56,16 @@
     </div>
   </header>
 
+  <!-- Tidy names' preview: a line of how many, then the folder, the cover,
+       the tracks and what goes, each a group, and a button that says what it
+       will do. Filled by tidyShow(). -->
   <section id="tidypanel" class="tidy" hidden>
-    <h2 id="tidyhead"></h2>
-    <ul id="tidylist"></ul>
+    <h2>Tidy names</h2>
+    <p id="tidysum" class="tsum"></p>
+    <div id="tidylist"></div>
     <div class="tidyacts">
       <button id="tidycancel" class="ghost" type="button">Cancel</button>
-      <button id="tidygo" type="button">Rename all</button>
+      <button id="tidygo" type="button">Rename</button>
     </div>
   </section>
   <!-- A TortOS update, on the first page, where the device takes one from this

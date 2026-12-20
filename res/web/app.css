@@ -318,11 +318,21 @@ header {
 .row .acts button:hover, .row .acts a:hover { color: var(--text); border-color: var(--line); }
 .row .acts .danger:hover { color: var(--bad); border-color: var(--bad); }
 
-/* Tidy names' preview: every rename, old above new, before any is made */
+/* Tidy names' preview: every rename, old above new, and what goes, grouped,
+ * before any is made */
 .tidy { max-width: var(--wrap); margin: 12px auto; padding: 14px 16px;
         border: 1px solid var(--accent); border-radius: 10px; }
 .tidy h2 { margin: 0 0 10px; font-size: 17px; font-weight: 500; }
+.tidy .tsum { margin: -4px 0 8px; color: var(--soft); font-size: 15px; }
+.tidy #tidylist { max-height: 60vh; overflow-y: auto; }
+.tidy h3 { margin: 14px 0 4px; font-size: 13px; font-weight: 500; letter-spacing: 0.06em;
+           text-transform: uppercase; color: var(--dim); }
+.tidy h3:first-child { margin-top: 4px; }
+.tidy h3.gonehead { color: var(--bad); }
+.tidy .gonenote { margin: 0 0 6px; font-size: 14px; color: var(--soft); }
+.tidy ul.gone li .from { text-decoration: line-through; }
 .tidy ul { list-style: none; margin: 0; padding: 0; max-height: 50vh; overflow-y: auto; }
+.tidy #tidylist ul { max-height: none; overflow: visible; }
 .tidy li { padding: 6px 0; border-top: 1px solid var(--line); font-size: 15px;
            display: flex; flex-direction: column; gap: 2px; }
 .tidy li .from { color: var(--dim); overflow-wrap: anywhere; }

@@ -451,8 +451,12 @@ typedef struct {
 	bool tagged;
 } tidy_track;
 
-/* What Tidy names would do to the folder at `abs`, or -1 when it can't be read */
-static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int max)
+/* What Tidy names would do to the folder at `abs`, or -1 when it can't be
+ * read; `tracks`, how many it found to name, and `folders`, how many folders
+ * are in it, so the page can say there is no music, or that it is in the
+ * albums inside, rather than that the names are tidy */
+static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int max, int *tracks,
+                     int *folders)
 {
 	static tidy_track tr[TIDY_MAX];
 	static char other[64][XFER_NAME_MAX + 16];
@@ -490,6 +494,8 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 	closedir(d);
 	/* No music in it and no folder that could hold some, like a download
 	 * that never finished: nothing to tidy, the folder's name included */
+	*tracks = 0;
+	*folders = ndirs;
 	if (!nt && !ndirs) return 0;
 	for (k = 0; k < nsub; k++) {
 		if (snprintf(path, sizeof path, "%s/%s", abs, sub[k]) >= (int)sizeof path ||
@@ -514,6 +520,7 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 		}
 		closedir(d);
 	}
+	*tracks = nt;
 	/* Their tags, in Music; the number and disc in a name where tags have none */
 	for (i = 0; i < nt; i++) {
 		const char *file = strrchr(tr[i].rel, '/') ? strrchr(tr[i].rel, '/') + 1 : tr[i].rel;
@@ -1699,7 +1706,7 @@ static void on_request(httpd_req *r, bool done, void *ctx)
 		char req[XFER_PATH_MAX], abs[XFER_PATH_MAX], from[XFER_PATH_MAX], to[XFER_PATH_MAX];
 		const xfer_root *rt;
 		bool apply = !strcmp(m, "POST");
-		int n, i, renamed = 0, skipped = 0, removed = 0;
+		int n, i, renamed = 0, skipped = 0, removed = 0, tracks = 0, folders = 0;
 		struct stat st;
 		jbuf j = { 0 };
 
@@ -1717,7 +1724,7 @@ static void on_request(httpd_req *r, bool done, void *ctx)
 			httpd_reply_status(r, 400, "only a folder in Music or Audiobooks");
 			return;
 		}
-		if ((n = tidy_plan(abs, rt, it, TIDY_MAX)) < 0) {
+		if ((n = tidy_plan(abs, rt, it, TIDY_MAX, &tracks, &folders)) < 0) {
 			httpd_reply_status(r, 500, strerror(errno));
 			return;
 		}
@@ -1786,7 +1793,7 @@ static void on_request(httpd_req *r, bool done, void *ctx)
 			jstr(&j, strrchr(abs, '/') + 1);
 			JLIT(&j, "}");
 		} else {
-			JLIT(&j, "{\"items\":[");
+			jfmt(&j, "{\"tracks\":%d,\"folders\":%d,\"items\":[", tracks, folders);
 			for (i = 0; i < n; i++) {
 				if (i) JLIT(&j, ",");
 				JLIT(&j, "{\"from\":");

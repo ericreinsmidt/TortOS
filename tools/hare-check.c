@@ -840,7 +840,11 @@ int main(void)
 		snprintf(p, sizeof p, "%s/Music/Some_Download-xpost", c);          mkdir(p, 0777);
 		snprintf(p, sizeof p, "%s/Music/Some_Download-xpost/part.01", c);  mkfile(p, "part");
 		CHECK(req("GET", "/api/tidy?p=music/Some_Download-xpost", g_cookie, NULL, 0, body, sizeof body) == 200 &&
-		      !strcmp(body, "{\"items\":[]}"), "nothing to tidy where there is no music: %s", body);
+		      !strcmp(body, "{\"tracks\":0,\"folders\":0,\"items\":[]}"), "nothing to tidy where there is no music: %s", body);
+
+		/* An artist's folder holds albums, not tracks */
+		CHECK(req("GET", "/api/tidy?p=music/Band", g_cookie, NULL, 0, body, sizeof body) == 200 &&
+		      strstr(body, "\"tracks\":0,\"folders\":"), "an artist's folder says so: %s", body);
 
 		/* Audiobooks keep the shelf's rules: a book's tags name the book */
 		snprintf(p, sizeof p, "%s/Audiobooks", c);                       mkdir(p, 0777);
