@@ -72,6 +72,14 @@ void rp_sentences(const epub_text *t, int n, bool *starts);
  * of a paragraph. */
 void rp_line_times(const epub_text *t, const rp_pages *p, int wpm, double *at);
 
+/* How far down the column the reading has come `clock` seconds into the
+ * chapter, for the page to scroll by: line i's top at at[i], moving evenly to
+ * line i + 1's top by at[i + 1], so the gap after a paragraph is passed in its
+ * last line's time, and the last line's foot at at[nlines]. Before the start
+ * it is the first line's top, after the end the last line's foot. `line`, when
+ * not NULL, is the line being read: the last whose time has come. */
+double rp_read_y(const rp_pages *p, const rp_box *box, const double *at, double clock, int *line);
+
 /* The screenfuls from line `first` on, each as many lines as fit in `height`
  * whole and the next starting on the line after, so none is read twice:
  * tops[k] is screenful k's first line, and tops[n] is nlines. Returns n;

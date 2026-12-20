@@ -201,6 +201,53 @@ int main(void)
 		drop(&t);
 	}
 
+	/* Where the reading is, for the page to scroll by: through a chapter of a
+	 * heading and three paragraphs, the gap between paragraphs included */
+	{
+		const rp_box tall = { .width = 100, .height = 1 << 28, .line_h = 30, .head_h = 50, .gap = 10 };
+		const char *paras[] = { "#Head", "aa bb cc dd ee ff gg hh ii jj", "kk ll", "mm nn oo pp qq rr ss tt" };
+		double at[64], clock, y, was = -1e9, fastest = 0, end;
+		int k, line, back = 0, jump = 0, wrong = 0;
+
+		text_of(&t, paras, 4);
+		CHECK(rp_layout(&t, &tall, ruler, NULL, &p) && p.nlines > 4, "a few lines: %d", p.nlines);
+		rp_line_times(&t, &p, 300, at);
+		end = p.lines[p.nlines - 1].y + 30;
+		for (k = 0; k < p.nlines; k++) {
+			double next = k + 1 < p.nlines ? p.lines[k + 1].y : end;
+
+			y = rp_read_y(&p, &tall, at, at[k], &line);
+			CHECK(y > p.lines[k].y - 1e-9 && y < p.lines[k].y + 1e-9 && line == k,
+			      "at line %d's time the reading is at its top: %.2f, line %d", k, y, line);
+			if ((next - p.lines[k].y) / (at[k + 1] - at[k]) > fastest)
+				fastest = (next - p.lines[k].y) / (at[k + 1] - at[k]);
+		}
+		y = rp_read_y(&p, &tall, at, at[p.nlines], &line);
+		CHECK(y > end - 1e-9 && y < end + 1e-9 && line == p.nlines - 1,
+		      "at the end it is the last line's foot: %.2f, line %d", y, line);
+		y = rp_read_y(&p, &tall, at, -5, &line);
+		CHECK(y == p.lines[0].y && line == 0, "before the start it is the first line's top");
+		y = rp_read_y(&p, &tall, at, at[p.nlines] + 5, &line);
+		CHECK(y > end - 1e-9 && y < end + 1e-9, "after the end it stays at the foot");
+		for (clock = 0; clock <= at[p.nlines]; clock += 0.01) {
+			y = rp_read_y(&p, &tall, at, clock, &line);
+			if (y < was - 1e-9) back++;
+			if (was > -1e8 && y - was > fastest * 0.01 + 1e-6) jump++;
+			if (at[line] > clock + 1e-9 || (line + 1 < p.nlines && at[line + 1] <= clock - 1e-9)) wrong++;
+			was = y;
+		}
+		CHECK(!back, "the reading never goes back: %d times", back);
+		CHECK(!jump, "nor jumps: it moves no faster than its fastest line, %d times", jump);
+		CHECK(!wrong, "the line being read is the one whose time it is: %d wrong", wrong);
+		{
+			rp_pages none = { 0 };
+
+			CHECK(rp_read_y(&none, &tall, at, 3, &line) == 0 && line == 0, "an empty chapter is at its top");
+		}
+		rp_free(&p);
+		drop(&t);
+	}
+
 	/* The screenfuls, and the sweep through a chapter of ten paragraphs of
 	 * four lines on a screen 300 tall, its band two lines */
 	{

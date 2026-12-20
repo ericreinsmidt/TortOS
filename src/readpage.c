@@ -147,6 +147,29 @@ static int line_h(const rp_pages *p, const rp_box *box, int i)
 	return p->lines[i].heading ? box->head_h : box->line_h;
 }
 
+double rp_read_y(const rp_pages *p, const rp_box *box, const double *at, double clock, int *line)
+{
+	int lo = 0, hi, cur;
+	double next, frac;
+
+	if (line) *line = 0;
+	if (p->nlines == 0) return 0;
+	hi = p->nlines - 1;
+	while (lo < hi) {
+		int mid = (lo + hi + 1) / 2;
+
+		if (at[mid] <= clock) lo = mid;
+		else                  hi = mid - 1;
+	}
+	cur = lo;
+	if (line) *line = cur;
+	next = cur + 1 < p->nlines ? p->lines[cur + 1].y : p->lines[cur].y + line_h(p, box, cur);
+	if (clock <= at[cur]) return p->lines[cur].y;
+	if (clock >= at[cur + 1] || at[cur + 1] <= at[cur]) return next;
+	frac = (clock - at[cur]) / (at[cur + 1] - at[cur]);
+	return p->lines[cur].y + frac * (next - p->lines[cur].y);
+}
+
 int rp_screens(const rp_pages *p, const rp_box *box, int first, int height, int *tops)
 {
 	int n = 0, i = first < 0 ? 0 : first;
