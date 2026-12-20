@@ -313,7 +313,10 @@ void hare_set_after_rename(void (*fn)(const char *from, const char *to, bool tid
  * one disc has the disc in each name, "2-01 - Title.mp3", and tracks in a
  * disc's own folder ("Disc 1", "CD2") come up into the album's: Muse reads an
  * album's tracks and no folder inside it, so in a folder of their own they
- * were an album called "Disc 1". A track with no title in its tags,
+ * were an album called "Disc 1". What isn't music goes too: playlists,
+ * release and download notes, and photos of a disc or its rip log
+ * (tidy_junk), so an album's folder is its tracks, its cover as cover.jpg,
+ * and any booklet or scans. A track with no title in its tags,
  * and every name in Audiobooks, whose tags name the book rather than the
  * file, go by the shelf's own rules for names (muselib's ml_tidy_file and
  * ml_tidy_folder). */
@@ -321,7 +324,7 @@ void hare_set_after_rename(void (*fn)(const char *from, const char *to, bool tid
 typedef struct {
 	/* inside the folder: "Disc 2/" in front for a track in a disc's own */
 	char from[XFER_NAME_MAX + 16], to[XFER_NAME_MAX + 16];
-	bool folder, skip;
+	bool folder, skip, remove;      /* `remove`: not music, and goes; `to` empty */
 } tidy_item;
 
 /* The music or audiobooks root a folder is inside, and not the root itself */
@@ -392,6 +395,53 @@ static int name_number(const char *name, int *disc)
 	return v;
 }
 
+static bool ext_in(const char *name, const char *const *list, size_t n)
+{
+	const char *dot = strrchr(name, '.');
+	size_t k;
+
+	if (!dot) return false;
+	for (k = 0; k < n; k++)
+		if (!strcasecmp(dot + 1, list[k])) return true;
+	return false;
+}
+
+static bool is_picture(const char *name)
+{
+	static const char *const pics[] = { "jpg", "jpeg", "png", "gif", "bmp", "webp" };
+
+	return ext_in(name, pics, sizeof pics / sizeof pics[0]);
+}
+
+/* A file in an album's folder that isn't music and nobody keeps: a playlist,
+ * a release's or a download's notes and checksums, or a photo of the disc or
+ * of its rip log ("proof", "tracklist", "log" as a word of its name). A
+ * booklet, a scan or a cover is kept, and so is anything else. */
+static bool tidy_junk(const char *name)
+{
+	static const char *const exts[] = { "nfo", "m3u", "m3u8", "pls", "sfv", "srr", "srs", "nzb",
+	                                    "par2", "md5", "sha1", "accurip", "url", "log" };
+	const char *p;
+
+	if (ext_in(name, exts, sizeof exts / sizeof exts[0])) return true;
+	if (!is_picture(name)) return false;
+	if (strcasestr(name, "proof") || strcasestr(name, "tracklist")) return true;
+	for (p = name; (p = strcasestr(p, "log")); p += 3)
+		if (p > name && strchr("-_. ", p[-1]) && p[3] && strchr("-_. ", p[3])) return true;
+	return false;
+}
+
+/* Letters and digits alone, in small letters, for telling a picture named
+ * after its album or folder: "janes addiction-the great escape artist.jpg" */
+static void squash(const char *s, char *out, size_t n)
+{
+	size_t k = 0;
+
+	for (; *s && k + 1 < n; s++)
+		if (isalnum((unsigned char)*s)) out[k++] = (char)tolower((unsigned char)*s);
+	out[k] = '\0';
+}
+
 /* A track found for the plan: where it is in the folder, and what its tags
  * say about it */
 typedef struct {
@@ -405,6 +455,7 @@ typedef struct {
 static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int max)
 {
 	static tidy_track tr[TIDY_MAX];
+	static char other[64][XFER_NAME_MAX + 16];
 	const char *base = strrchr(abs, '/') + 1;
 	size_t plen = (size_t)(base - 1 - abs);
 	bool music = !strcmp(rt->name, "music");
@@ -414,11 +465,13 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 	const char *loose[TIDY_MAX];
 	size_t shared;
 	DIR *d;
-	int n = 0, nt = 0, nsub = 0, nloose = 0, ndirs = 0, i, k, discs[100] = { 0 }, ndiscs = 0;
+	int n = 0, nt = 0, nsub = 0, nloose = 0, ndirs = 0, nother = 0, i, k, discs[100] = { 0 }, ndiscs = 0;
+	char album[XFER_NAME_MAX + 1] = "";
 
 	if (max > TIDY_MAX) max = TIDY_MAX;
 	if (!(d = opendir(abs))) return -1;
-	/* The tracks, and in Music a disc's own folders inside the album */
+	/* The tracks, and in Music a disc's own folders inside the album and the
+	 * files that aren't music */
 	while ((e = readdir(d)) && nt < max - 1) {
 		if (e->d_name[0] == '.') continue;
 		if (ml_is_audio(e->d_name)) {
@@ -430,6 +483,8 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 			ndirs++;
 			if (music && nsub < 16 && disc_folder(e->d_name))
 				snprintf(sub[nsub++], sizeof sub[0], "%s", e->d_name);
+		} else if (music && nother < 64) {
+			snprintf(other[nother++], sizeof other[0], "%s", e->d_name);
 		}
 	}
 	closedir(d);
@@ -441,7 +496,15 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 		    !(d = opendir(path)))
 			continue;
 		while ((e = readdir(d)) && nt < max - 1) {
-			if (e->d_name[0] == '.' || !ml_is_audio(e->d_name)) continue;
+			if (e->d_name[0] == '.') continue;
+			if (!ml_is_audio(e->d_name)) {
+				/* what isn't music in a disc's folder, so it can empty */
+				if (nother < 64 && tidy_junk(e->d_name) &&
+				    snprintf(other[nother], sizeof other[0], "%s/%s", sub[k], e->d_name) <
+				    (int)sizeof other[0])
+					nother++;
+				continue;
+			}
 			memset(&tr[nt], 0, sizeof tr[nt]);
 			if (snprintf(tr[nt].rel, sizeof tr[nt].rel, "%s/%s", sub[k], e->d_name) >=
 			    (int)sizeof tr[nt].rel)
@@ -498,7 +561,7 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 		file = strrchr(it[n].to, '/') ? strrchr(it[n].to, '/') + 1 : it[n].to;
 		if (!strcmp(it[n].to, tr[i].rel) || !xfer_name_ok(file)) continue;
 		memcpy(it[n].from, tr[i].rel, sizeof it[n].from);   /* the same size */
-		it[n].folder = false;
+		it[n].folder = it[n].remove = false;
 		n++;
 	}
 	qsort(it, (size_t)n, sizeof *it, tidy_by_from);
@@ -516,15 +579,7 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 		for (k = 0; k < i && !it[i].skip; k++)
 			if (!it[k].skip && !strcasecmp(it[k].to, it[i].to)) it[i].skip = true;
 	}
-	/* The folder: its album's name, the one most of its tracks' tags give;
-	 * or by its artist when it sits in one, Music/<artist>/<album> */
-	if (plen > strlen(rt->path)) {
-		const char *pb = abs + plen;
-
-		while (pb > abs && pb[-1] != '/') pb--;
-		snprintf(artist, sizeof artist, "%.*s", (int)(abs + plen - pb), pb);
-	}
-	it[n].to[0] = '\0';
+	/* The album, the name most of its tracks' tags give */
 	{
 		int best = 0, b = -1;
 
@@ -535,15 +590,75 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 			for (k = 0; k < nt; k++) c += tr[k].tagged && !strcmp(tr[k].album, tr[i].album);
 			if (c > best) { best = c; b = i; }
 		}
-		if (b >= 0 && ml_tag_album_name(tr[b].album, it[n].to, sizeof it[n].to) &&
-		    !strcmp(it[n].to, base))
-			it[n].to[0] = '\0';                 /* already its album's name */
-		else if (b < 0 && !ml_tidy_folder(base, artist[0] ? artist : NULL, it[n].to, sizeof it[n].to))
-			it[n].to[0] = '\0';
+		if (b >= 0 && !ml_tag_album_name(tr[b].album, album, sizeof album)) album[0] = '\0';
+	}
+	/* What isn't music, gone; and the cover as cover.<ext>, unless there is
+	 * one: a picture called a cover, folder or front, else the release's own
+	 * ("00-..."), else one named after the album or the folder */
+	{
+		char want[XFER_NAME_MAX + 1], sq[XFER_NAME_MAX + 1], sa[XFER_NAME_MAX + 1], sb[XFER_NAME_MAX + 1];
+		int pick = -1, rank = 0;
+		bool has_cover = false;
+
+		squash(album, sa, sizeof sa);
+		squash(base, sb, sizeof sb);
+		for (i = 0; i < nother && n < max - 2; i++) {
+			const char *nm = other[i];
+
+			if (tidy_junk(nm)) {
+				memcpy(it[n].from, nm, sizeof it[n].from);          /* the same size */
+				it[n].to[0] = '\0';
+				it[n].folder = it[n].skip = false;
+				it[n].remove = true;
+				n++;
+				continue;
+			}
+			if (strchr(nm, '/') || !is_picture(nm)) continue;
+			if (!strncasecmp(nm, "cover.", 6)) { has_cover = true; continue; }
+			{
+				int r = 0;
+				char stem[sizeof other[0]];
+
+				memcpy(stem, nm, sizeof stem);
+				if (strrchr(stem, '.')) *strrchr(stem, '.') = '\0';
+				squash(stem, sq, sizeof sq);
+				if (strcasestr(nm, "cover") || strcasestr(nm, "folder") || strcasestr(nm, "front")) r = 3;
+				else if (!strncmp(nm, "00", 2)) r = 2;
+				else if ((sa[0] && strstr(sq, sa)) || (sb[0] && !strcmp(sq, sb))) r = 1;
+				if (r > rank) { rank = r; pick = i; }
+			}
+		}
+		if (pick >= 0 && !has_cover) {
+			const char *dot = strrchr(other[pick], '.');
+
+			snprintf(want, sizeof want, "cover%s", dot);
+			for (k = 5; want[k]; k++) want[k] = (char)tolower((unsigned char)want[k]);
+			memcpy(it[n].from, other[pick], sizeof it[n].from);
+			snprintf(it[n].to, sizeof it[n].to, "%s", want);
+			it[n].folder = it[n].remove = false;
+			it[n].skip = snprintf(path, sizeof path, "%s/%s", abs, want) >= (int)sizeof path ||
+			             stat(path, &st) == 0;
+			n++;
+		}
+	}
+	/* The folder: its album's name, or by the shelf's rules, by its artist
+	 * when it sits in one, Music/<artist>/<album> */
+	if (plen > strlen(rt->path)) {
+		const char *pb = abs + plen;
+
+		while (pb > abs && pb[-1] != '/') pb--;
+		snprintf(artist, sizeof artist, "%.*s", (int)(abs + plen - pb), pb);
+	}
+	it[n].to[0] = '\0';
+	if (album[0]) {
+		if (strcmp(album, base)) snprintf(it[n].to, sizeof it[n].to, "%s", album);
+	} else if (!ml_tidy_folder(base, artist[0] ? artist : NULL, it[n].to, sizeof it[n].to)) {
+		it[n].to[0] = '\0';
 	}
 	if (it[n].to[0] && xfer_name_ok(it[n].to)) {
 		snprintf(it[n].from, sizeof it[n].from, "%s", base);
 		it[n].folder = true;
+		it[n].remove = false;
 		it[n].skip = snprintf(path, sizeof path, "%.*s/%s", (int)plen, abs, it[n].to) >=
 		             (int)sizeof path;
 		if (!it[n].skip && stat(path, &st) == 0)
@@ -1584,7 +1699,7 @@ static void on_request(httpd_req *r, bool done, void *ctx)
 		char req[XFER_PATH_MAX], abs[XFER_PATH_MAX], from[XFER_PATH_MAX], to[XFER_PATH_MAX];
 		const xfer_root *rt;
 		bool apply = !strcmp(m, "POST");
-		int n, i, renamed = 0, skipped = 0;
+		int n, i, renamed = 0, skipped = 0, removed = 0;
 		struct stat st;
 		jbuf j = { 0 };
 
@@ -1609,7 +1724,17 @@ static void on_request(httpd_req *r, bool done, void *ctx)
 		if (apply) {
 			/* Muse stopped first if it plays from in here */
 			if (n && g_before_delete) g_before_delete(abs);
+			/* What isn't music, gone first, so a disc's folder can empty */
 			for (i = 0; i < n; i++) {
+				if (!it[i].remove) continue;
+				if (snprintf(from, sizeof from, "%s/%s", abs, it[i].from) < (int)sizeof from &&
+				    unlink(from) == 0)
+					removed++;
+				else
+					skipped++;
+			}
+			for (i = 0; i < n; i++) {
+				if (it[i].remove) continue;
 				if (it[i].skip) { skipped++; continue; }
 				if (it[i].folder) continue;
 				if (snprintf(from, sizeof from, "%s/%s", abs, it[i].from) >= (int)sizeof from ||
@@ -1629,7 +1754,7 @@ static void on_request(httpd_req *r, bool done, void *ctx)
 			for (i = 0; i < n; i++) {
 				char *slash;
 
-				if (it[i].skip || it[i].folder || !strchr(it[i].from, '/') ||
+				if (it[i].skip || it[i].folder || it[i].remove || !strchr(it[i].from, '/') ||
 				    snprintf(from, sizeof from, "%s/%s", abs, it[i].from) >= (int)sizeof from)
 					continue;
 				if ((slash = strrchr(from, '/'))) { *slash = '\0'; rmdir(from); }
@@ -1652,12 +1777,12 @@ static void on_request(httpd_req *r, bool done, void *ctx)
 				}
 			}
 			note_write(abs);
-			note("tidied %d names in %s", renamed, base_of(abs));
+			note("tidied %d names in %s, %d removed", renamed, base_of(abs), removed);
 		}
 		j.cap = 512 + (size_t)n * (4 * sizeof it[0].from + 64);
 		if (!(j.p = malloc(j.cap))) { httpd_reply_status(r, 500, "out of memory"); return; }
 		if (apply) {
-			jfmt(&j, "{\"renamed\":%d,\"skipped\":%d,\"folder\":", renamed, skipped);
+			jfmt(&j, "{\"renamed\":%d,\"removed\":%d,\"skipped\":%d,\"folder\":", renamed, removed, skipped);
 			jstr(&j, strrchr(abs, '/') + 1);
 			JLIT(&j, "}");
 		} else {
@@ -1668,8 +1793,8 @@ static void on_request(httpd_req *r, bool done, void *ctx)
 				jstr(&j, it[i].from);
 				JLIT(&j, ",\"to\":");
 				jstr(&j, it[i].to);
-				jfmt(&j, ",\"folder\":%s,\"skip\":%s}", it[i].folder ? "true" : "false",
-				     it[i].skip ? "true" : "false");
+				jfmt(&j, ",\"folder\":%s,\"skip\":%s,\"remove\":%s}", it[i].folder ? "true" : "false",
+				     it[i].skip ? "true" : "false", it[i].remove ? "true" : "false");
 			}
 			JLIT(&j, "]}");
 		}

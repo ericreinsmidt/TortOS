@@ -790,6 +790,52 @@ int main(void)
 		}
 		CHECK(exists("%s/Music/Band/Clash/%s", c, "a.mp3"), "the clashing track kept its name");
 
+		/* What isn't music goes, and the release's own picture is the cover */
+		snprintf(p, sizeof p, "%s/Music/Band/junk", c);                              mkdir(p, 0777);
+		snprintf(p, sizeof p, "%s/Music/Band/junk/01-x-a.mp3", c);                   mktagged(p, "A", "Junk", "1", NULL);
+		snprintf(p, sizeof p, "%s/Music/Band/junk/00-x-junk-web-2020.nfo", c);       mkfile(p, "nfo");
+		snprintf(p, sizeof p, "%s/Music/Band/junk/00-x-junk-web-2020.m3u", c);       mkfile(p, "m3u");
+		snprintf(p, sizeof p, "%s/Music/Band/junk/00-x-junk-web-2020-proof.jpg", c); mkfile(p, "proof");
+		snprintf(p, sizeof p, "%s/Music/Band/junk/00-x-junk-web-2020.log.jpg", c);   mkfile(p, "log");
+		snprintf(p, sizeof p, "%s/Music/Band/junk/00-x-junk-web-2020.JPG", c);       mkfile(p, "cover");
+		snprintf(p, sizeof p, "%s/Music/Band/junk/Booklet.jpg", c);                  mkfile(p, "booklet");
+		snprintf(p, sizeof p, "%s/Music/Band/junk/notes.txt", c);                    mkfile(p, "notes");
+		snprintf(p, sizeof p, "%s/Music/Band/junk/Catalog.jpg", c);                  mkfile(p, "a catalog");
+		CHECK(req("GET", "/api/tidy?p=music/Band/junk", g_cookie, NULL, 0, body, sizeof body) == 200 &&
+		      json_ok(body), "the preview with what isn't music: %s", body);
+		CHECK(strstr(body, "\"from\":\"00-x-junk-web-2020.nfo\",\"to\":\"\",\"folder\":false,\"skip\":false,\"remove\":true") &&
+		      strstr(body, "\"from\":\"00-x-junk-web-2020.m3u\",\"to\":\"\"") &&
+		      strstr(body, "\"from\":\"00-x-junk-web-2020-proof.jpg\",\"to\":\"\"") &&
+		      strstr(body, "\"from\":\"00-x-junk-web-2020.log.jpg\",\"to\":\"\""),
+		      "notes, a playlist and photos of the disc and its log go: %s", body);
+		CHECK(strstr(body, "\"from\":\"00-x-junk-web-2020.JPG\",\"to\":\"cover.jpg\""),
+		      "the release's picture is the cover: %s", body);
+		CHECK(!strstr(body, "Booklet") && !strstr(body, "notes.txt") && !strstr(body, "Catalog"),
+		      "a booklet, notes and any other picture stay: %s", body);
+		CHECK(req("POST", "/api/tidy?p=music/Band/junk", g_cookie, NULL, 0, body, sizeof body) == 200 &&
+		      strstr(body, "\"removed\":4"), "the tidy removed four: %s", body);
+		CHECK(!exists("%s/Music/Band/Junk/%s", c, "00-x-junk-web-2020.nfo") &&
+		      !exists("%s/Music/Band/Junk/%s", c, "00-x-junk-web-2020-proof.jpg") &&
+		      exists("%s/Music/Band/Junk/%s", c, "cover.jpg") && exists("%s/Music/Band/Junk/%s", c, "Booklet.jpg") &&
+		      exists("%s/Music/Band/Junk/%s", c, "notes.txt") && exists("%s/Music/Band/Junk/%s", c, "01 - A.mp3"),
+		      "gone and kept as listed");
+
+		/* A cover already there stays the cover; a disc's folder empties of its notes */
+		snprintf(p, sizeof p, "%s/Music/Band/kept", c);                  mkdir(p, 0777);
+		snprintf(p, sizeof p, "%s/Music/Band/kept/cover.png", c);        mkfile(p, "the cover");
+		snprintf(p, sizeof p, "%s/Music/Band/kept/front.jpg", c);        mkfile(p, "another");
+		snprintf(p, sizeof p, "%s/Music/Band/kept/CD1", c);              mkdir(p, 0777);
+		snprintf(p, sizeof p, "%s/Music/Band/kept/CD2", c);              mkdir(p, 0777);
+		snprintf(p, sizeof p, "%s/Music/Band/kept/CD1/01 a.mp3", c);     mktagged(p, "A", "Kept", "1", NULL);
+		snprintf(p, sizeof p, "%s/Music/Band/kept/CD2/01 b.mp3", c);     mktagged(p, "B", "Kept", "1", NULL);
+		snprintf(p, sizeof p, "%s/Music/Band/kept/CD2/rip.sfv", c);      mkfile(p, "crc");
+		CHECK(req("GET", "/api/tidy?p=music/Band/kept", g_cookie, NULL, 0, body, sizeof body) == 200 &&
+		      !strstr(body, "\"to\":\"cover.jpg\"") && strstr(body, "\"from\":\"CD2/rip.sfv\""),
+		      "a cover there already, and a disc folder's checksums: %s", body);
+		CHECK(req("POST", "/api/tidy?p=music/Band/kept", g_cookie, NULL, 0, body, sizeof body) == 200 &&
+		      !exists("%s/Music/Band/Kept/%s", c, "CD2") && exists("%s/Music/Band/Kept/%s", c, "front.jpg"),
+		      "the disc's folder emptied and went, the other picture stayed: %s", body);
+
 		/* A folder with no music and no folder in it is left alone, its name too */
 		snprintf(p, sizeof p, "%s/Music/Some_Download-xpost", c);          mkdir(p, 0777);
 		snprintf(p, sizeof p, "%s/Music/Some_Download-xpost/part.01", c);  mkfile(p, "part");
