@@ -85,7 +85,9 @@ cp "$ROOT/res/ssl/cacert.pem" "$P/"
 # folder of its own, where plastron puts its notices and Diatom's beside it
 mkdir -p "$OUT/Licenses"
 cp "$ROOT/THIRD-PARTY-LICENSES.md" "$OUT/Licenses/TortOS.md"
-# and beside them the license each of Lore's reading faces came with
+# and beside them the license each font came with: Josefin Sans, the menus'
+# face, and each of Lore's reading faces
+cp "$ROOT/res/fonts/OFL.txt" "$OUT/Licenses/JosefinSans-OFL.txt"
 for ofl in "$ROOT/res/fonts/reading/"*-OFL.txt; do
 	cp "$ofl" "$OUT/Licenses/$(basename "$ofl")"
 done
