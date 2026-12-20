@@ -519,7 +519,9 @@ ahead of it. So you read down to the line, and when you reach the bottom the
 top already holds what comes next. It goes on into the next chapter and stops
 at the book's end, which then says Finished. A pauses it where it is and A
 again carries on; the options and MENU pause it too. Moving by hand stops it
-and shows the page whole. The place is kept as each page comes.
+and shows the page whole. The place is kept as each page comes. Auto Off waits
+while autoread runs, as it does while music plays, and counts again from the
+moment it pauses.
 
 **The options** apply to every book. Up/Down picks one, Left/Right changes it,
 and B is done.
