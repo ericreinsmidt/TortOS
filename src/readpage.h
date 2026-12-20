@@ -59,4 +59,39 @@ int rp_line_of(const rp_pages *p, int byte);
  * costs a press. */
 void rp_sentences(const epub_text *t, int n, bool *starts);
 
+/* AUTOREAD (#110): a chapter read at a speed, line after line, while a sweep
+ * brings each next screenful down the page behind the reader, so the words
+ * never move. `p` is the chapter laid out as one column (a page as tall as it
+ * needs), and nothing here draws.
+ *
+ * When each line is reached, in seconds from the chapter's start: at[i] for
+ * line i and at[nlines] for its end, nlines + 1 of them. A line takes the time
+ * its words take at `wpm`, and never less than half a full line's, so a short
+ * line of dialogue does not rush by; a full line's words are the average of
+ * the lines broken at a space, which is neither a heading nor the last line
+ * of a paragraph. */
+void rp_line_times(const epub_text *t, const rp_pages *p, int wpm, double *at);
+
+/* The screenfuls from line `first` on, each as many lines as fit in `height`
+ * whole and the next starting on the line after, so none is read twice:
+ * tops[k] is screenful k's first line, and tops[n] is nlines. Returns n;
+ * `tops` has room for nlines - first + 1. */
+int rp_screens(const rp_pages *p, const rp_box *box, int first, int height, int *tops);
+
+/* Where things are `clock` seconds into the chapter. The band, `band` tall and
+ * the page's color, has its lower edge one line behind the reader: while line
+ * i is read it wipes line i - 1, top to bottom. The sweep line is its upper
+ * edge. Above the line is screenful `sweep` + 1, the one coming; below the
+ * band, screenful `sweep`, the one being read or just read. */
+typedef struct {
+	int    line;        /* the line being read */
+	int    screen;      /* the screenful it is in */
+	int    sweep;       /* the screenful whose span the sweep line is in; -1 before
+	                     * it has come onto the first, which stands whole */
+	double y;           /* the sweep line, down from the top of that screenful */
+} rp_sweep;
+
+void rp_sweep_at(const rp_pages *p, const rp_box *box, const double *at, const int *tops, int n,
+                 double clock, int band, rp_sweep *out);
+
 #endif

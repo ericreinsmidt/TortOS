@@ -180,7 +180,91 @@ int main(void)
 			CHECK(got[i] == want[i], "piece %d %s a sentence", i, want[i] ? "should open" : "should not open");
 	}
 
+	/* Autoread (#110): each line's time, at 60 words a minute a second a
+	 * word; three words fill a line of the ruler's ten bytes */
+	{
+		const rp_box tall = { .width = 100, .height = 1 << 28, .line_h = 30, .head_h = 50, .gap = 10 };
+		const char *paras[] = { "#Head", "aa bb cc dd ee ff gg" };
+		const double want[] = { 0, 1.5, 4.5, 7.5, 9 };
+		double at[5];
+
+		text_of(&t, paras, 2);
+		CHECK(rp_layout(&t, &tall, ruler, NULL, &p) && p.nlines == 4, "four lines: %d", p.nlines);
+		if (p.nlines == 4) {
+			rp_line_times(&t, &p, 60, at);
+			for (i = 0; i < 5; i++)
+				CHECK(at[i] > want[i] - 1e-9 && at[i] < want[i] + 1e-9,
+				      "line %d reached at %.2f s: %.2f (a heading and a short last line take half a full line's time)",
+				      i, want[i], at[i]);
+		}
+		rp_free(&p);
+		drop(&t);
+	}
+
+	/* The screenfuls, and the sweep through a chapter of ten paragraphs of
+	 * four lines on a screen 300 tall, its band two lines */
+	{
+		const rp_box tall = { .width = 100, .height = 1 << 28, .line_h = 30, .head_h = 50, .gap = 10 };
+		const char *para = "aa bb cc dd ee ff gg hh ii jj kk ll";
+		const char *paras[10];
+		int tops[64], n, k, band = 60, height = 300, bad = 0, wrong = 0, back = 0;
+		double at[64], clock, was = -1e9;
+
+		for (i = 0; i < 10; i++) paras[i] = para;
+		text_of(&t, paras, 10);
+		CHECK(rp_layout(&t, &tall, ruler, NULL, &p) && p.nlines == 40, "forty lines: %d", p.nlines);
+		n = rp_screens(&p, &tall, 0, height, tops);
+		CHECK(n == 5 && tops[0] == 0 && tops[1] == 9 && tops[n] == 40,
+		      "five screenfuls from the first line, the second from line 9: %d, %d, %d", n, tops[0], tops[1]);
+		for (k = 0; k < n; k++) {
+			int last = tops[k + 1] - 1, top = p.lines[tops[k]].y;
+
+			CHECK(p.lines[last].y + 30 - top <= height, "screenful %d is whole", k);
+			if (k + 1 < n)
+				CHECK(p.lines[last + 1].y + 30 - top > height, "screenful %d takes all that fits", k);
+		}
+		n = rp_screens(&p, &tall, 5, height, tops);
+		CHECK(tops[0] == 5 && tops[n] == 40, "from line 5 they start there: %d", tops[0]);
+
+		n = rp_screens(&p, &tall, 0, height, tops);
+		rp_line_times(&t, &p, 300, at);
+		for (clock = 0; clock <= at[40]; clock += 0.01) {
+			rp_sweep sw;
+			double reader, sweep;
+
+			rp_sweep_at(&p, &tall, at, tops, n, clock, band, &sw);
+			reader = p.lines[sw.line].y - p.lines[tops[sw.screen]].y;   /* its top on screen */
+			if (sw.sweep >= 0) {
+				sweep = p.lines[tops[sw.sweep]].y + sw.y;                   /* along the column */
+				if (sweep < was - 1e-9) back++;
+				was = sweep;
+			}
+			if (at[sw.line] > clock + 1e-9 || at[sw.line + 1] <= clock - 1e-9) wrong++;
+			/* the line being read is never under the line or the band: below
+			 * it on its own screenful, or above the line on the one coming */
+			if (sw.sweep == -1) { if (sw.screen != 0) bad++; }
+			else if (sw.sweep == sw.screen) { if (sw.y + band > reader + 1e-9) bad++; }
+			else if (sw.sweep == sw.screen - 1) { if (sw.y < reader + 30 - 1e-9) bad++; }
+			else bad++;
+		}
+		CHECK(!wrong, "the line being read is the one whose time it is: %d wrong", wrong);
+		CHECK(!bad, "the line being read is never under the sweep or its band: %d times", bad);
+		CHECK(!back, "the sweep never goes back: %d times", back);
+		{
+			rp_sweep sw;
+
+			rp_sweep_at(&p, &tall, at, tops, n, 0, band, &sw);
+			CHECK(sw.sweep == -1 && sw.line == 0 && sw.screen == 0, "at the start the first screenful stands whole");
+			rp_sweep_at(&p, &tall, at, tops, n, at[9], band, &sw);
+			CHECK(sw.screen == 1 && sw.sweep == 0, "on the second screenful's first line the sweep is still on the first's span");
+			rp_sweep_at(&p, &tall, at, tops, n, at[12], band, &sw);
+			CHECK(sw.screen == 1 && sw.sweep == 1, "three lines in, it has come round to the top");
+		}
+		rp_free(&p);
+		drop(&t);
+	}
+
 	if (failed) { printf("readpage: %d failed\n", failed); return 1; }
-	printf("ok: reading pages break at spaces, never cut a line, and lose no words; sentences are found\n");
+	printf("ok: reading pages break at spaces, never cut a line, and lose no words; sentences are found; autoread's sweep never covers the line being read\n");
 	return 0;
 }

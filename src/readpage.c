@@ -109,3 +109,85 @@ void rp_sentences(const epub_text *t, int n, bool *starts)
 		starts[i] = false;
 	}
 }
+
+/* ---- autoread (#110) ---------------------------------------------------- */
+
+static int words_in(const char *s, int from, int to)
+{
+	int n = 1, i;
+
+	for (i = from; i < to; i++) if (s[i] == ' ') n++;
+	return n;
+}
+
+void rp_line_times(const epub_text *t, const rp_pages *p, int wpm, double *at)
+{
+	double full = 0, clock = 0;
+	int nfull = 0, i;
+
+	if (wpm <= 0) wpm = 250;
+	for (i = 0; i < p->nlines; i++) {
+		const rp_line *l = &p->lines[i];
+
+		if (!l->heading && t->text[l->to] == ' ') { full += words_in(t->text, l->from, l->to); nfull++; }
+	}
+	full = nfull ? full / nfull : 9;
+	for (i = 0; i < p->nlines; i++) {
+		double words = words_in(t->text, p->lines[i].from, p->lines[i].to);
+
+		if (words < full / 2) words = full / 2;
+		at[i] = clock;
+		clock += words * 60.0 / wpm;
+	}
+	at[p->nlines] = clock;
+}
+
+static int line_h(const rp_pages *p, const rp_box *box, int i)
+{
+	return p->lines[i].heading ? box->head_h : box->line_h;
+}
+
+int rp_screens(const rp_pages *p, const rp_box *box, int first, int height, int *tops)
+{
+	int n = 0, i = first < 0 ? 0 : first;
+
+	while (i < p->nlines) {
+		int top = p->lines[i].y, k = i;
+
+		tops[n++] = i;
+		while (k + 1 < p->nlines && p->lines[k + 1].y + line_h(p, box, k + 1) - top <= height) k++;
+		i = k + 1;
+	}
+	tops[n] = p->nlines;
+	return n;
+}
+
+void rp_sweep_at(const rp_pages *p, const rp_box *box, const double *at, const int *tops, int n,
+                 double clock, int band, rp_sweep *out)
+{
+	int lo = 0, hi = p->nlines - 1, cur, k, q;
+	double frac, before, edge, line;
+
+	memset(out, 0, sizeof *out);
+	out->sweep = -1;
+	if (p->nlines == 0 || n == 0) return;
+	while (lo < hi) {
+		int mid = (lo + hi + 1) / 2;
+
+		if (at[mid] <= clock) lo = mid;
+		else                  hi = mid - 1;
+	}
+	cur = lo;
+	frac = at[cur + 1] > at[cur] ? (clock - at[cur]) / (at[cur + 1] - at[cur]) : 1;
+	if (frac < 0) frac = 0;
+	if (frac > 1) frac = 1;
+	before = cur > 0 ? p->lines[cur - 1].y : p->lines[cur].y - box->line_h;
+	edge = before + frac * (p->lines[cur].y - before);
+	line = edge - band;
+	for (k = 0; k + 1 < n && tops[k + 1] <= cur; k++) {}
+	for (q = -1; q + 1 < n && p->lines[tops[q + 1]].y <= line; q++) {}
+	out->line = cur;
+	out->screen = k;
+	out->sweep = q;
+	out->y = q >= 0 ? line - p->lines[tops[q]].y : 0;
+}
