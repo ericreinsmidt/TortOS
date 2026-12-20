@@ -5,7 +5,7 @@
 
 #include "xfer.h"
 
-static xfer_root g_roots[6];
+static xfer_root g_roots[7];
 static int       g_nroots;
 
 static void add_root(const char *name, const char *label, const char *fmt,
@@ -40,6 +40,10 @@ void xfer_init(const char *roms_dir, const char *card_dir,
 	 * card that still needed the card pulled. */
 	add_root("music", "Music", "%s/Music", card_dir, false);
 	add_root("books", "Audiobooks", "%s/Audiobooks", card_dir, false);
+	/* Lore's books to read. Not "books" in a URL, which Audiobooks had first,
+	 * nor anything starting with it, which a prefix test on "books" would
+	 * take for Audiobooks. */
+	add_root("reading", "Books", "%s/Books", card_dir, false);
 	add_root("bios",  "BIOS",  "%s/Bios",  card_dir, false);
 	/* Two different things, both called saves in conversation.
 	 *
@@ -97,7 +101,8 @@ xfer_del xfer_delete_rule(const char *abs, const char **why)
 		if (why) *why = "a console's folder only goes once it is empty";
 		return XFER_DEL_EMPTY;
 	}
-	if (!strcmp(root->name, "music") || !strcmp(root->name, "books"))
+	if (!strcmp(root->name, "music") || !strcmp(root->name, "books") ||
+	    !strcmp(root->name, "reading"))
 		return XFER_DEL_ALL;
 	if (why) *why = "this folder only goes once it is empty";
 	return XFER_DEL_EMPTY;
