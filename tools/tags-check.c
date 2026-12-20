@@ -734,6 +734,110 @@ static void vorbis(void)
 	}
 }
 
+/* An ID3v1 tag, 128 bytes: title, artist and album NUL-padded, a year, and
+ * with `track` an ID3v1.1 comment (a NUL, then the number) */
+static void v1_tag(buf *x, const char *title, const char *artist, const char *album, int track)
+{
+	unsigned char b[128];
+
+	memset(b, 0, sizeof b);
+	memcpy(b, "TAG", 3);
+	memcpy(b + 3, title, strlen(title) > 30 ? 30 : strlen(title));
+	memcpy(b + 33, artist, strlen(artist) > 30 ? 30 : strlen(artist));
+	memcpy(b + 63, album, strlen(album) > 30 ? 30 : strlen(album));
+	memcpy(b + 93, "1995", 4);
+	if (track) b[126] = (unsigned char)track;
+	else memset(b + 97, 'x', 30);           /* ID3v1.0: a full comment, no number */
+	b[127] = 255;
+	put(x, b, sizeof b);
+}
+
+static void id3v1s(void)
+{
+	file_tags t;
+
+	printf("MP3, ID3v1.1 alone at the end, Latin-1 and space padding\n");
+	{
+		buf x = { 0 };
+		char title[] = "Caf\xe9 Song      ";
+
+		zeros(&x, 3000);
+		memset(x.b, 0xff, 3000);
+		v1_tag(&x, title, "Ministry", "Filth Pig", 9);
+		write_file("v1.mp3", &x);
+		CHECK(read_back("v1.mp3", &t), "an MP3 with only ID3v1 has tags");
+		SAME(title, "Caf\xc3\xa9 Song", "v1.1, Latin-1 to UTF-8, padding gone");
+		SAME(artist, "Ministry", "v1.1");
+		SAME(album, "Filth Pig", "v1.1");
+		CHECK(t.track == 9, "v1.1's track number: %d", t.track);
+		free(x.b);
+	}
+
+	printf("MP3, ID3v1.0, a whole comment and no number\n");
+	{
+		buf x = { 0 };
+
+		zeros(&x, 500);
+		v1_tag(&x, "A Title Thirty Characters Long", "Artist", "Album", 0);
+		write_file("v10.mp3", &x);
+		CHECK(read_back("v10.mp3", &t), "ID3v1.0 has tags");
+		SAME(title, "A Title Thirty Characters Long", "v1.0, all 30");
+		CHECK(t.track == 0, "no number in v1.0: %d", t.track);
+		free(x.b);
+	}
+
+	printf("MP3, ID3v2 at the front and ID3v1 at the end\n");
+	{
+		buf fr = { 0 }, x = { 0 };
+		char path[512];
+		FILE *f;
+
+		text(&fr, 3, "TIT2", "A Name Longer Than Thirty Characters Can Hold");
+		id3_file("both.mp3", 3, &fr, 2000, 0);
+		v1_tag(&x, "A Name Longer Than Thirty Cha", "Old Artist", "Old Album", 4);
+		snprintf(path, sizeof path, "%s/both.mp3", root);
+		f = fopen(path, "ab");
+		fwrite(x.b, 1, x.n, f);
+		fclose(f);
+		CHECK(read_back("both.mp3", &t), "both tags read");
+		SAME(title, "A Name Longer Than Thirty Characters Can Hold", "ID3v2's name wins");
+		SAME(artist, "Old Artist", "ID3v1 fills what ID3v2 left empty");
+		SAME(album, "Old Album", "and the album");
+		CHECK(t.track == 4, "and the number: %d", t.track);
+		free(fr.b);
+		free(x.b);
+	}
+
+	printf("FLAC with an ID3v1 tag tacked on\n");
+	{
+		const char *list[] = { "TITLE=Prisoner", "ALBUM=Transistor" };
+		buf x = { 0 };
+		char path[512];
+		FILE *f;
+
+		flac_file("tacked.flac", list, 2, 0);
+		v1_tag(&x, "Wrong", "Wrong", "Wrong", 1);
+		snprintf(path, sizeof path, "%s/tacked.flac", root);
+		f = fopen(path, "ab");
+		fwrite(x.b, 1, x.n, f);
+		fclose(f);
+		CHECK(read_back("tacked.flac", &t), "the FLAC's own tags");
+		SAME(title, "Prisoner", "the FLAC's comments, not the tacked-on tag");
+		SAME(album, "Transistor", "the FLAC's album");
+		free(x.b);
+	}
+
+	printf("MP3, a file shorter than a tag\n");
+	{
+		unsigned char b[100];
+
+		memset(b, 0, sizeof b);
+		memcpy(b + 97, "TAG", 3);
+		raw_file("short.mp3", b, sizeof b);
+		CHECK(!read_back("short.mp3", &t), "shorter than 128 bytes: false");
+	}
+}
+
 static void damaged(void)
 {
 	file_tags t;
@@ -788,6 +892,7 @@ int main(void)
 	mp4s();
 	numbers();
 	vorbis();
+	id3v1s();
 	damaged();
 
 	snprintf(cmd, sizeof cmd, "rm -rf '%s'", root);

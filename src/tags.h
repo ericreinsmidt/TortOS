@@ -6,9 +6,10 @@
 
 /* WHAT A BOOK'S FIRST FILE SAYS IT IS (#103). The four fields that name a
  * book, read from an ID3v2 tag at the front of an MP3 (versions 2.2, 2.3 and
- * 2.4), from the ilst of an M4A or M4B, or from the Vorbis comments of a
- * FLAC, an Ogg Vorbis or an Opus file, as UTF-8, empty where the file has
- * none. Lore's names come from these before a folder's name.
+ * 2.4) and an ID3v1 tag at its end for what that leaves empty, from the ilst
+ * of an M4A or M4B, or from the Vorbis comments of a FLAC, an Ogg Vorbis or
+ * an Opus file, as UTF-8, empty where the file has none. Lore's names come
+ * from these before a folder's name.
  *
  * Its own small reader rather than FFmpeg, which the launcher does not link:
  * a few hundred bytes from the front of the file, or from wherever an MP4

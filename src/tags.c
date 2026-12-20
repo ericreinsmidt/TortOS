@@ -213,6 +213,40 @@ static bool id3(FILE *f, off_t size, file_tags *t)
 	return true;
 }
 
+/* ---- ID3v1, at the end of an MP3 ------------------------------------- */
+
+/* One of ID3v1's fixed fields, Latin-1 and padded with spaces or NULs, into
+ * `out` if it is still empty */
+static void v1_text(const unsigned char *b, size_t len, char *out, size_t n)
+{
+	size_t k = 0, i, end = 0;
+
+	if (out[0]) return;
+	for (i = 0; i < len && b[i]; i++)
+		if (b[i] != ' ') end = i + 1;
+	for (i = 0; i < end; i++) put_cp(out, n, &k, b[i]);
+	out[k] = '\0';
+}
+
+/* The last 128 bytes, when they are an ID3v1 tag: title, artist and album, 30
+ * bytes each, and ID3v1.1's track number, a NUL where the comment's 29th byte
+ * would be and the number after it. Only fields still empty are filled, so a
+ * longer ID3v2 name at the front wins. Some rips carry nothing else
+ * (2026-12-20, a whole album on the Pixel 2's test card). */
+static bool id3v1(FILE *f, off_t size, file_tags *t)
+{
+	unsigned char b[128];
+
+	if (size < 128 || fseeko(f, size - 128, SEEK_SET) || fread(b, 1, 128, f) != 128 ||
+	    memcmp(b, "TAG", 3))
+		return false;
+	v1_text(b + 3, 30, t->title, sizeof t->title);
+	v1_text(b + 33, 30, t->artist, sizeof t->artist);
+	v1_text(b + 63, 30, t->album, sizeof t->album);
+	if (!t->track && b[125] == 0 && b[126]) t->track = b[126];
+	return true;
+}
+
 /* ---- M4A, M4B: moov/udta/meta/ilst ----------------------------------- */
 
 /* The atom at `at`, inside [.., end): its type, where its body starts and
@@ -491,6 +525,8 @@ bool tags_read(const char *path, file_tags *out)
 	 * read kilobytes of audio after it for every one */
 	setvbuf(f, NULL, _IOFBF, 1024);
 	ok = id3(f, st.st_size, out);
+	/* An ID3v1 tag at the end fills in behind an ID3v2 one at the front */
+	if (ok) id3v1(f, st.st_size, out);
 	if (!ok) {
 		memset(out, 0, sizeof *out);
 		ok = mp4(f, st.st_size, out);
@@ -498,6 +534,11 @@ bool tags_read(const char *path, file_tags *out)
 	if (!ok) {
 		memset(out, 0, sizeof *out);
 		ok = flac(f, st.st_size, out) || ogg(f, out);
+	}
+	/* And alone, last, so a FLAC with one tacked on keeps its own names */
+	if (!ok) {
+		memset(out, 0, sizeof *out);
+		ok = id3v1(f, st.st_size, out);
 		if (!ok) memset(out, 0, sizeof *out);
 	}
 	fclose(f);
