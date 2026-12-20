@@ -133,7 +133,7 @@ installer's **Update** puts the system back with everything else kept.
 | **MENU+R1** (in game) | fast forward: 2x, 3x, 4x, then back to normal |
 | **MENU** (inside any menu) | closes the whole menu, however deep in it you are. B goes back one screen |
 | **SELECT** | Muse, the music player, from anywhere but a running game - the in-game menu included. Again to close it |
-| **START** | Lore, the audiobook player, the same way. Inside either, the other button switches to the other |
+| **START** | Lore, for audiobooks and ebooks, the same way. Inside either, the other button switches to the other |
 | **POWER** | powers off. In a game, the game is saved first |
 
 **On the Pixel 2:**
@@ -407,8 +407,8 @@ does not wait for the launcher to notice the headset is gone.
 
 ## Muse and Lore
 
-Muse plays the music on the card and Lore the audiobooks, each with a card of
-its own at the end of the shelf, Lore's before Muse's. A card is there when the
+Muse plays the music on the card and Lore the audiobooks and ebooks, each with
+a card of its own at the end of the shelf, Lore's before Muse's. A card is there when the
 card has music, or books. Muse's card opens Muse the same as SELECT does, and
 Lore's opens Lore the same as START does: Now Playing when something of its
 kind is playing or paused, and otherwise a shelf of covers, the way a
@@ -481,6 +481,68 @@ and so is one whose audio is compressed inside it. It is tested with a book
 made by [Storyteller](https://storyteller-platform.dev/) at its default
 setting, which marks the text sentence by sentence and stores the audio as it
 is.
+
+**Ebooks** go in `Books/`: every `.epub` in it is a book to read, with no
+narration. A folder at the top of `Books/` is the author, with the EPUBs in it
+or in folders inside it, two deep: `Books/Jane Austen/Emma.epub`, or
+`Books/Jane Austen/Novels/Emma.epub`. An EPUB straight in `Books/` is a book
+of its own. Nothing in them is read when the device starts, only their names:
+the first time Lore opens, each book's title, author and cover are read from
+the EPUB and remembered until the file changes, and the shelf is put in order
+by them. Ebooks share Lore's shelf with the audiobooks, and Sort By orders
+them together. To tell the two apart, an audiobook's cover, a read-along
+book's too, has its top right corner in gold with headphones in it.
+
+A on an ebook opens it where you left it, the whole screen given to the page.
+A thin line along the bottom is how far through the book you are.
+
+| | |
+|---|---|
+| **Up/Down** | a line, and on into the next chapter or back into the last |
+| **Left/Right** | a page, the last line of one the first of the next |
+| **L1/R1** | the chapter before or after |
+| **A** | autoread, below, or pause it |
+| **X** | the bars: the book and the chapter at the top; at the bottom how far through the book you are, the minutes left in the chapter at autoread's speed, and the buttons. X again, or B, hides them |
+| **Y** | the options |
+| **B** | back to the shelf, keeping your place |
+
+The place is kept when you leave the book, and a few seconds after you stop
+moving in it. A book left at its last words says Finished under its cover,
+and only looking into a finished book later leaves it finished. MENU >
+Controls > In a book has these too, but for Up/Down.
+
+**Autoread** reads the book to you at the speed you set, without the words
+ever moving. A line comes down the page at the pace of the reading, each line
+taking as long as its words do at that speed; behind it the next page is
+written in, and a band of the page's color just under it clears the old one
+ahead of it. So you read down to the line, and when you reach the bottom the
+top already holds what comes next. It goes on into the next chapter and stops
+at the book's end, which then says Finished. A pauses it where it is and A
+again carries on; the options and MENU pause it too. Moving by hand stops it
+and shows the page whole. The place is kept as each page comes.
+
+**The options** apply to every book. Up/Down picks one, Left/Right changes it,
+and B is done.
+
+| | |
+|---|---|
+| **Font** | Literata, Crimson Pro, Atkinson Hyperlegible or Inter |
+| **Size** | Small, Medium or Large |
+| **Colors** | Night, Dusk, Amber or Sepia |
+| **Speed** | autoread's, 200 to 600 words a minute in steps of 50 |
+| **Chapters** | the book's chapters by name, to go to one |
+
+A chapter's name is its first heading. Where a book splits a heading in two,
+a number and a name, it is shown as one: "V: Dulce Domum".
+
+`Books/` is on Down To The Wire's and Over The Hare's page too. An EPUB sent
+there is on the shelf when you leave the screen, a book or an author's folder
+deletes with everything in it, and renaming either keeps the book's place and
+cover. Tidy names isn't offered there: a book's name on the shelf comes from
+inside its EPUB, not from the file's name.
+
+Pictures and tables in a book aren't shown, links aren't followed, a book with
+DRM can't be read, and the reading fonts have no Chinese.
 
 **Tidy names** puts the names the shelf shows on the card itself. It is a
 button on Down To The Wire's and Over The Hare's page, in any folder inside
