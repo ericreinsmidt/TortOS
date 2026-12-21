@@ -12282,6 +12282,20 @@ static void muse_album_dir(int al, char *out, size_t n)
 	snprintf(out, n, "%.*s", b->folder, g_muse.tracks[b->first].path);
 }
 
+/* Whether album `al`'s folder is still on the card. The library is read
+ * again only when the transfer screen closes, so Tidy names or a rename on
+ * it leaves the old name in the library until then, and a cover fetched for
+ * that name would make its folder again beside the renamed one. */
+static bool muse_album_there(int al)
+{
+	char dir[LIB_PATH], p[LIB_PATH * 2 + 2];
+	struct stat st;
+
+	muse_album_dir(al, dir, sizeof dir);
+	return dir[0] && snprintf(p, sizeof p, "%s/%s", g_muse_root, dir) < (int)sizeof p &&
+	       stat(p, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
 /* Which albums Album Art asks about: every one with no cover on the card, or
  * with one smaller on its short side than the shelf draws it - the album
  * frame's height, 461px - which the service has not already supplied. Eric's
@@ -12303,7 +12317,7 @@ static int museart_jobs(museart_job *jobs, int max)
 		 * own file or the picture in its folder. Nor Singles, which is no
 		 * record at all and has its own cover. */
 		if (g_muse.albums[i].n <= 0 || g_muse.albums[i].book ||
-		    g_muse.albums[i].singles) continue;
+		    g_muse.albums[i].singles || !muse_album_there(i)) continue;
 		muse_album_dir(i, dir, sizeof dir);
 		snprintf(key, sizeof key, "museart.%s", dir);
 		ml_cover_base(g_muse_root, &g_muse, i, j->base, sizeof j->base);
@@ -12430,7 +12444,7 @@ static char *album_pick(int id, const char *json, size_t n, size_t *len,
 		snprintf(why, wn, "no such album");
 		return NULL;
 	}
-	if (museart_pick(json, n, g_muse.albums[id].n, rg, sizeof rg) &&
+	if (muse_album_there(id) && museart_pick(json, n, g_muse.albums[id].n, rg, sizeof rg) &&
 	    album_cover_path(id, cover, sizeof cover)) {
 		/* The .media folder, which an album whose files never carried a
 		 * cover does not have: the upload needs it to exist. */
