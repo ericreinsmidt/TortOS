@@ -178,7 +178,9 @@ bool ml_tag_album_name(const char *album, char *out, size_t n);
  *
  *   author  the folder it was filed under, Audiobooks/<author>/<book>
  *           (`author_folder`, NULL for a book straight in Audiobooks); then
- *           its first file's tags, album artist before artist; then the
+ *           its first file's tags, album artist before artist unless the two
+ *           differ and the book's folder names the artist and not the album
+ *           artist, the other being a narrator; then the
  *           book's folder's name up to its first " - ", a guess. "Banks, Iain
  *           M" is shown "Iain M. Banks" when the shape leaves no doubt, and
  *           sorts as it was written.

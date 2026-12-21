@@ -268,16 +268,43 @@ static void turn_round(const char *name, char *out, size_t n)
 	snprintf(out, n, "%s %s", first, last);
 }
 
+/* Whether `name` is in `folder`, letters and digits alone and capitals
+ * aside: "Stephen King" is in "Stephen_King_-_Revival__2015__MP3" */
+static bool folder_names(const char *folder, const char *name)
+{
+	char f[256], s[128];
+	size_t i, k;
+
+	for (i = k = 0; folder[i] && k + 1 < sizeof f; i++)
+		if (isalnum((unsigned char)folder[i]) || (unsigned char)folder[i] >= 0x80)
+			f[k++] = (char)tolower((unsigned char)folder[i]);
+	f[k] = '\0';
+	for (i = k = 0; name[i] && k + 1 < sizeof s; i++)
+		if (isalnum((unsigned char)name[i]) || (unsigned char)name[i] >= 0x80)
+			s[k++] = (char)tolower((unsigned char)name[i]);
+	s[k] = '\0';
+	return k && strstr(f, s);
+}
+
 void ml_book_name(const char *folder, const char *author_folder, const file_tags *t,
                   int files, ml_book_names *out)
 {
-	char author[128] = "", title[128] = "", tag[128];
+	char author[128] = "", title[128] = "", tag[128], artist[128] = "";
 	const char *d, *last = folder;
 
-	/* Who wrote it: a folder filed under, the tags, then a guess */
+	/* Who wrote it: a folder filed under, the tags, then a guess. Of the
+	 * tags, the album artist, unless it and the artist name two people and
+	 * the book's folder names the artist alone: a narrator is put in either
+	 * ("Revival", album artist David Nathan, artist Stephen King, in
+	 * "Stephen_King_-_Revival"), and the folder is the one other witness */
 	if (author_folder && author_folder[0]) trimmed(author, sizeof author, author_folder);
-	if (!author[0] && t) trimmed(author, sizeof author, t->album_artist);
-	if (!author[0] && t) trimmed(author, sizeof author, t->artist);
+	if (!author[0] && t) {
+		trimmed(author, sizeof author, t->album_artist);
+		trimmed(artist, sizeof artist, t->artist);
+		if (!author[0] || (artist[0] && strcasecmp(author, artist) && folder_names(folder, artist) &&
+		                   !folder_names(folder, author)))
+			snprintf(author, sizeof author, "%s", artist);
+	}
 	if (!author[0] && !author_folder && (d = strstr(folder, " - ")))
 		snprintf(author, sizeof author, "%.*s", (int)(d - folder), folder);
 

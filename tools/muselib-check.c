@@ -378,6 +378,13 @@ static void book_names(void)
 	book_case("the album artist before the artist (a narrator)", "Harry Potter 1", NULL,
 	          NULL, "Stephen Fry", "Harry Potter and the Philosopher's Stone", "J.K. Rowling", 17,
 	          "J.K. Rowling", "Harry Potter and the Philosopher's Stone", "J.K. Rowling");
+	book_case("the artist, when the folder names the artist and not the album artist (a narrator)",
+	          "Stephen_King_-_Revival__2015__MP3", NULL,
+	          "Revival", "Stephen King", "Revival", "David Nathan", 124,
+	          "Stephen King", "Revival", "Stephen King");
+	book_case("the album artist, when the folder names both", "David Nathan reads Stephen King - Revival", NULL,
+	          "Revival", "Stephen King", "Revival", "David Nathan", 124,
+	          "David Nathan", "Revival", "David Nathan");
 	book_case("no tags: author - title", "Ursula K Le Guin - A Wizard of Earthsea", NULL,
 	          NULL, NULL, NULL, NULL, 9,
 	          "Ursula K Le Guin", "A Wizard of Earthsea", "Ursula K Le Guin");
