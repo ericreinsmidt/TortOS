@@ -348,6 +348,15 @@ static void book_case(const char *what, const char *folder, const char *author_f
 	CHECK(!strcmp(b.sort, want_sort), "%s: sorts as \"%s\", wanted \"%s\"", what, b.sort, want_sort);
 }
 
+static void series_case(const char *folder, const char *want)
+{
+	char out[128] = "";
+	bool got = ml_book_series(folder, out, sizeof out);
+
+	CHECK(want ? got && !strcmp(out, want) : !got, "\"%s\": series \"%s\", wanted \"%s\"", folder,
+	      got ? out : "(none)", want ? want : "(none)");
+}
+
 static void drop_case(const char *name, const char *title, const char *want)
 {
 	char out[128];
@@ -360,6 +369,15 @@ static void drop_case(const char *name, const char *title, const char *want)
  * - then each way the rule can go */
 static void book_names(void)
 {
+	printf("a book's series, from its folder\n");
+	series_case("Stephen King - 'The Dark Tower', Bk 1 - The Gunslinger  (NMR", "The Dark Tower, Bk 1");
+	series_case("Matt Dinniman - Dungeon Crawler Carl, Book 3 - The Dungeon Anarchist's Cookbook",
+	            "Dungeon Crawler Carl, Book 3");
+	series_case("Author - \"Saga\" Vol. 2 - Title", "Saga Vol. 2");
+	series_case("Author - The Hitchhiker's Guide #1 - Title", "The Hitchhiker's Guide #1");
+	series_case("Banks, Iain M - Culture 10 - The Hydrogen Sonata", NULL);
+	series_case("Bk 1 - Title", NULL);
+	series_case("Stephen King - The Stand", NULL);
 	printf("a book's author and title\n");
 	book_case("the Hobbit, by its tags", "JRR Tolkien - The Hobbit", NULL,
 	          "The Hobbit 01-01", "JRR Tolkein", "The Hobbit", NULL, 218,
@@ -385,6 +403,15 @@ static void book_names(void)
 	book_case("the album artist, when the folder names both", "David Nathan reads Stephen King - Revival", NULL,
 	          "Revival", "Stephen King", "Revival", "David Nathan", 124,
 	          "David Nathan", "Revival", "David Nathan");
+	book_case("no tags: the title up to a bracket saying what the download was",
+	          "Stephen King - 11-22-63  (32 kbps) NMR", NULL, NULL, NULL, NULL, NULL, 30,
+	          "Stephen King", "11-22-63", "Stephen King");
+	book_case("no tags: a release group's tag in front", "NMR- Stephen King - The Eyes of the Dragon", NULL,
+	          NULL, NULL, NULL, NULL, 146, "Stephen King", "The Eyes of the Dragon", "Stephen King");
+	book_case("no tags: and a bracket never closed", "Stephen King - The Gunslinger  (NMR", NULL,
+	          NULL, NULL, NULL, NULL, 134, "Stephen King", "The Gunslinger", "Stephen King");
+	book_case("no tags: a bracket that is part of the title stays", "Andy Weir - The Martian (Classroom Edition) Notes",
+	          NULL, NULL, NULL, NULL, NULL, 3, "Andy Weir", "The Martian (Classroom Edition) Notes", "Andy Weir");
 	book_case("no tags: author - title", "Ursula K Le Guin - A Wizard of Earthsea", NULL,
 	          NULL, NULL, NULL, NULL, 9,
 	          "Ursula K Le Guin", "A Wizard of Earthsea", "Ursula K Le Guin");

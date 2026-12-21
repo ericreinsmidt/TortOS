@@ -854,6 +854,32 @@ int main(void)
 		      strstr(body, "\"to\":\"Book Part 01.mp3\"") && !strstr(body, "The Book.mp3"),
 		      "a book's file by its name, not its tags: %s", body);
 
+		/* A book's folder is named as Lore names the book, its series kept */
+		snprintf(p, sizeof p, "%s/Audiobooks/NMR- Writer - 'Saga', Bk 2 - Second  (NMR", c);    mkdir(p, 0777);
+		snprintf(p, sizeof p, "%s/Audiobooks/NMR- Writer - 'Saga', Bk 2 - Second  (NMR/01.mp3", c);
+		mktagged(p, "Part 1", "The Second", "1", NULL);
+		CHECK(req("GET", "/api/tidy?p=books/NMR-%20Writer%20-%20'Saga'%2C%20Bk%202%20-%20Second%20%20(NMR", g_cookie,
+		          NULL, 0, body, sizeof body) == 200 &&
+		      strstr(body, "\"to\":\"Writer - Saga, Bk 2 - The Second\",\"folder\":true"),
+		      "a book's folder from its tags, its series kept: %s", body);
+		snprintf(p, sizeof p, "%s/Audiobooks/Writer - 11-22-63  (32 kbps) NMR", c);              mkdir(p, 0777);
+		snprintf(p, sizeof p, "%s/Audiobooks/Writer - 11-22-63  (32 kbps) NMR/a.mp3", c);        mkfile(p, "a");
+		CHECK(req("GET", "/api/tidy?p=books/Writer%20-%2011-22-63%20%20(32%20kbps)%20NMR", g_cookie, NULL, 0,
+		          body, sizeof body) == 200 && strstr(body, "\"to\":\"Writer - 11-22-63\",\"folder\":true"),
+		      "one with no tags from its folder, less the download's bracket: %s", body);
+		snprintf(p, sizeof p, "%s/Audiobooks/Writer_-_Third_Book__2015__MP3", c);                mkdir(p, 0777);
+		snprintf(p, sizeof p, "%s/Audiobooks/Writer_-_Third_Book__2015__MP3/a.mp3", c);          mkfile(p, "a");
+		CHECK(req("GET", "/api/tidy?p=books/Writer_-_Third_Book__2015__MP3", g_cookie, NULL, 0,
+		          body, sizeof body) == 200 && strstr(body, "\"to\":\"Writer - Third Book\",\"folder\":true"),
+		      "and its dots and underscores gone: %s", body);
+		snprintf(p, sizeof p, "%s/Audiobooks/Writer", c);                                         mkdir(p, 0777);
+		snprintf(p, sizeof p, "%s/Audiobooks/Writer/fourth_book-2016-grp", c);                    mkdir(p, 0777);
+		snprintf(p, sizeof p, "%s/Audiobooks/Writer/fourth_book-2016-grp/01.mp3", c);
+		mktagged(p, "Part 1", "The Fourth Book", "1", NULL);
+		CHECK(req("GET", "/api/tidy?p=books/Writer/fourth_book-2016-grp", g_cookie, NULL, 0, body, sizeof body) == 200 &&
+		      strstr(body, "\"to\":\"The Fourth Book\",\"folder\":true"),
+		      "in an author's folder, the title alone: %s", body);
+
 		/* A book plays by its names, so names that would change its order
 		 * aren't given: "D01-22" plays first, and as "D01-22" beside
 		 * "D01 01-20" it would come after */

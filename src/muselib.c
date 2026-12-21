@@ -182,7 +182,7 @@ static void trimmed(char *out, size_t n, const char *s)
  * "Vol" with a number after it, or "#" and a number */
 static bool names_a_number(const char *s)
 {
-	static const char *const words[] = { "book ", "volume ", "vol. ", "vol ", NULL };
+	static const char *const words[] = { "book ", "bk ", "bk. ", "volume ", "vol. ", "vol ", NULL };
 	const char *p;
 	int i;
 
@@ -202,6 +202,37 @@ static bool names_a_number(const char *s)
  * "[Unabridged]", or ": Dungeon Crawler Carl, Book 3" - the colon only when
  * what follows it names a book's number, so a subtitle stays. Never empty:
  * a title that is nothing but brackets is kept. */
+/* A title taken from a folder, up to a bracket that says what the download
+ * was - a bitrate, a size, a format, "Unabr", a CD count - or one never
+ * closed: "11-22-63  (32 kbps) NMR" is "11-22-63", "The Gunslinger  (NMR"
+ * "The Gunslinger" */
+static void cut_download(char *s)
+{
+	static const char *const words[] = {
+		"kbps", "kbit", " gb", " mb", "mp3", "m4b", "m4a", "flac", "unabr", " cd", NULL
+	};
+	char *p, *close, inside[160];
+	size_t len;
+	int i;
+
+	for (p = s; *p; p++) {
+		if (*p != '(' && *p != '[') continue;
+		if (p == s) continue;
+		close = strchr(p, *p == '(' ? ')' : ']');
+		len = close ? (size_t)(close - p - 1) : strlen(p + 1);
+		if (len > sizeof inside - 2) len = sizeof inside - 2;
+		inside[0] = ' ';
+		memcpy(inside + 1, p + 1, len);
+		inside[len + 1] = '\0';
+		for (i = 0; words[i] && !strcasestr(inside, words[i]); i++) ;
+		if (!close || words[i]) {
+			while (p > s && p[-1] == ' ') p--;
+			*p = '\0';
+			return;
+		}
+	}
+}
+
 static void clean_title(char *s, size_t n)
 {
 	char was[128], *c;
@@ -286,11 +317,24 @@ static bool folder_names(const char *folder, const char *name)
 	return k && strstr(f, s);
 }
 
+/* Past a release group's tag at the front of a folder's name, a short word
+ * and a dash with no space before it: "NMR- Stephen King - ..." */
+static const char *past_group(const char *folder)
+{
+	const char *p = folder;
+
+	while (isalnum((unsigned char)*p)) p++;
+	return p - folder >= 2 && p - folder <= 8 && p[0] == '-' && p[1] == ' ' ? p + 2 : folder;
+}
+
 void ml_book_name(const char *folder, const char *author_folder, const file_tags *t,
                   int files, ml_book_names *out)
 {
 	char author[128] = "", title[128] = "", tag[128], artist[128] = "";
-	const char *d, *last = folder;
+	const char *d, *last;
+
+	folder = past_group(folder);
+	last = folder;
 
 	/* Who wrote it: a folder filed under, the tags, then a guess. Of the
 	 * tags, the album artist, unless it and the artist name two people and
@@ -314,6 +358,7 @@ void ml_book_name(const char *folder, const char *author_folder, const file_tags
 	if (!title[0]) {
 		for (d = folder; (d = strstr(d, " - ")); d += 3) last = d + 3;
 		trimmed(tag, sizeof tag, last);
+		cut_download(tag);
 		snprintf(title, sizeof title, "%s", tag[0] ? tag : folder);
 	}
 	clean_title(title, sizeof title);
@@ -321,6 +366,35 @@ void ml_book_name(const char *folder, const char *author_folder, const file_tags
 	snprintf(out->title, sizeof out->title, "%s", title);
 	turn_round(author, out->author, sizeof out->author);
 	snprintf(out->sort, sizeof out->sort, "%s", author);
+}
+
+bool ml_book_series(const char *folder, char *out, size_t n)
+{
+	const char *start = strstr(folder, " - "), *end;
+	char part[128];
+	size_t i, k;
+
+	/* Each part between the first " - " and the last, the first naming a
+	 * book's number */
+	for (; start && (end = strstr(start + 3, " - ")); start = end) {
+		const char *p = start + 3;
+		size_t len = (size_t)(end - p);
+
+		if (len >= sizeof part) continue;
+		for (i = k = 0; i < len; i++) {
+			bool letter_before = i > 0 && isalnum((unsigned char)p[i - 1]);
+			bool letter_after = i + 1 < len && isalnum((unsigned char)p[i + 1]);
+
+			/* quotes round a name go; an apostrophe in a word stays */
+			if ((p[i] == '\'' || p[i] == '"') && !(letter_before && letter_after)) continue;
+			part[k++] = p[i];
+		}
+		part[k] = '\0';
+		if (!names_a_number(part)) continue;
+		trimmed(out, n, part);
+		return out[0] != '\0';
+	}
+	return false;
 }
 
 /* Past a leading The, A or An */

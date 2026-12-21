@@ -520,6 +520,37 @@ static bool tidy_reorders(const tidy_item *it, int n, const tidy_track *tr, int 
 	return false;
 }
 
+/* A book's folder as Lore names the book: "Author - Title", or "Title" in an
+ * author's folder, with a series and the book's number kept from the old
+ * name between them ("Stephen King - The Dark Tower, Bk 1 - The Gunslinger").
+ * From the first file's tags, as Lore reads them, and from the folder's name
+ * with its dots and underscores gone where they have none. `to` is left empty
+ * when the name would not change. */
+static void tidy_book_folder(const char *abs, const char *base, const char *author_folder,
+                             const tidy_track *tr, int nt, char *to, size_t n)
+{
+	char path[XFER_PATH_MAX + 32], clean[XFER_NAME_MAX + 1], series[128], name[XFER_NAME_MAX * 2];
+	const char *first = NULL;
+	ml_book_names bn;
+	file_tags t;
+	bool tagged;
+	int i;
+
+	to[0] = '\0';
+	for (i = 0; i < nt; i++)
+		if (!strchr(tr[i].rel, '/') && (!first || strcasecmp(tr[i].rel, first) < 0)) first = tr[i].rel;
+	if (!first) return;
+	tagged = snprintf(path, sizeof path, "%s/%s", abs, first) < (int)sizeof path &&
+	         tags_read(path, &t) && (t.album[0] || t.artist[0] || t.album_artist[0]);
+	if (!ml_tidy_folder(base, NULL, clean, sizeof clean)) snprintf(clean, sizeof clean, "%s", base);
+	ml_book_name(clean, author_folder[0] ? author_folder : NULL, tagged ? &t : NULL, nt, &bn);
+	if (!ml_book_series(base, series, sizeof series) && !ml_book_series(clean, series, sizeof series))
+		series[0] = '\0';
+	snprintf(name, sizeof name, "%s%s%s%s%s", author_folder[0] || !bn.author[0] ? "" : bn.author,
+	         author_folder[0] || !bn.author[0] ? "" : " - ", series, series[0] ? " - " : "", bn.title);
+	if (!ml_safe_name(name, to, n) || !strcmp(to, base) || !xfer_name_ok(to)) to[0] = '\0';
+}
+
 /* What Tidy names would do to the folder at `abs`, or -1 when it can't be
  * read and TIDY_TOO_MANY past TIDY_MAX tracks; `tracks`, how many it found
  * to name, and `folders`, how many folders are in it, so the page can say
@@ -728,7 +759,7 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 		}
 	}
 	/* The folder: its album's name, or by the shelf's rules, by its artist
-	 * when it sits in one, Music/<artist>/<album> */
+	 * when it sits in one, Music/<artist>/<album>; a book's as Lore names it */
 	if (plen > strlen(rt->path)) {
 		const char *pb = abs + plen;
 
@@ -738,6 +769,8 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 	it[n].to[0] = '\0';
 	if (album[0]) {
 		if (strcmp(album, base)) snprintf(it[n].to, sizeof it[n].to, "%s", album);
+	} else if (!music && nt) {
+		tidy_book_folder(abs, base, artist, tr, nt, it[n].to, sizeof it[n].to);
 	} else if (!ml_tidy_folder(base, artist[0] ? artist : NULL, it[n].to, sizeof it[n].to)) {
 		it[n].to[0] = '\0';
 	}
