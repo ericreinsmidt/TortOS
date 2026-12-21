@@ -560,19 +560,29 @@ is removed: playlists, a release's or a download's notes and checksums, and
 photos of the disc or its rip log. Booklets and scans stay. In an artist's
 folder it asks you to open an album.
 
-A track whose tags give no title, and everything in `Audiobooks/`, goes by
-the shelf's own rules for names. Dots and underscores between words become
-spaces, so `03.Used.To.Be.mp3` becomes `03 Used To Be.mp3`, and a start every
-file in the folder shares that ends in a dash, like `Artist - Album - ` in
-front of each title, comes off. The folder's name loses an artist's name at
-its front, a release year and anything after it, and words like FLAC, WEB or
-320kbps.
+In a book's folder in `Audiobooks/`, the folder is named the way Lore names
+the book, author and title, or the title alone in an author's folder, and a
+series with the book's number in it is kept from the old name:
+`Iain M. Banks - Culture, Book 10 - The Hydrogen Sonata`. The book's files
+are named for it and numbered in the order they play now,
+`The Hydrogen Sonata - 001.mp3`, and a book of one file is just the book.
+
+A track in `Music/` whose tags give no title goes by the shelf's own rules
+for names. Dots and underscores between words become spaces, so
+`03.Used.To.Be.mp3` becomes `03 Used To Be.mp3`, and a start every file in
+the folder shares that ends in a dash, like `Artist - Album - ` in front of
+each title, comes off. The folder's name loses an artist's name at its front,
+a release year and anything after it, and words like FLAC, WEB or 320kbps.
+An album whose tags don't number every track plays in name order, so where
+new names would change that order its tracks keep theirs, and the list says
+so.
 
 Everything is listed first: the folder, the cover, each track's old name above
 its new one, and what goes, crossed out in red. Nothing changes until you
 press the button, which says how many it renames and removes. What is removed
 is gone for good, since the card has no trash. A name that would land on one
-already there is skipped, never overwritten. An album keeps its cover and a
+already there is skipped, never overwritten, and a folder of more than 2000
+tracks is left as it is rather than half done. An album keeps its cover and a
 book its place. It doesn't shorten a long name: one too long for the screen
 scrolls there instead.
 

@@ -520,14 +520,15 @@ static bool tidy_reorders(const tidy_item *it, int n, const tidy_track *tr, int 
 	return false;
 }
 
-/* A book's folder as Lore names the book: "Author - Title", or "Title" in an
- * author's folder, with a series and the book's number kept from the old
- * name between them ("Stephen King - The Dark Tower, Bk 1 - The Gunslinger").
- * From the first file's tags, as Lore reads them, and from the folder's name
- * with its dots and underscores gone where they have none. `to` is left empty
- * when the name would not change. */
-static void tidy_book_folder(const char *abs, const char *base, const char *author_folder,
-                             const tidy_track *tr, int nt, char *to, size_t n)
+/* A book's names as Lore names the book. Its folder: "Author - Title", or
+ * "Title" in an author's folder, with a series and the book's number kept
+ * from the old name between them ("Stephen King - The Dark Tower, Bk 1 - The
+ * Gunslinger"), `to` left empty when the name would not change. Its title,
+ * for its files' names, in `title`. From the first file's tags, as Lore reads
+ * them, and from the folder's name with its dots and underscores gone where
+ * they have none. */
+static void tidy_book(const char *abs, const char *base, const char *author_folder,
+                      const tidy_track *tr, int nt, char *title, size_t tn, char *to, size_t n)
 {
 	char path[XFER_PATH_MAX + 32], clean[XFER_NAME_MAX + 1], series[128], name[XFER_NAME_MAX * 2];
 	const char *first = NULL;
@@ -536,7 +537,7 @@ static void tidy_book_folder(const char *abs, const char *base, const char *auth
 	bool tagged;
 	int i;
 
-	to[0] = '\0';
+	to[0] = title[0] = '\0';
 	for (i = 0; i < nt; i++)
 		if (!strchr(tr[i].rel, '/') && (!first || strcasecmp(tr[i].rel, first) < 0)) first = tr[i].rel;
 	if (!first) return;
@@ -549,6 +550,7 @@ static void tidy_book_folder(const char *abs, const char *base, const char *auth
 	snprintf(name, sizeof name, "%s%s%s%s%s", author_folder[0] || !bn.author[0] ? "" : bn.author,
 	         author_folder[0] || !bn.author[0] ? "" : " - ", series, series[0] ? " - " : "", bn.title);
 	if (!ml_safe_name(name, to, n) || !strcmp(to, base) || !xfer_name_ok(to)) to[0] = '\0';
+	if (!ml_safe_name(bn.title, title, tn)) title[0] = '\0';
 }
 
 /* What Tidy names would do to the folder at `abs`, or -1 when it can't be
@@ -561,6 +563,9 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 {
 	static tidy_track tr[TIDY_MAX];
 	static const char *loose[TIDY_MAX];
+	static int order[TIDY_MAX], place[TIDY_MAX];
+	char book[XFER_NAME_MAX + 1] = "", book_folder[XFER_NAME_MAX + 16] = "";
+	int width = 2;
 	static char other[64][XFER_NAME_MAX + 16];
 	const char *base = strrchr(abs, '/') + 1;
 	size_t plen = (size_t)(base - 1 - abs);
@@ -646,9 +651,31 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 		if (!tr[i].disc) tr[i].disc = tr[i].in_disc ? tr[i].in_disc : disc;
 		if (tr[i].tagged && tr[i].disc > 0 && tr[i].disc < 100 && !discs[tr[i].disc]++) ndiscs++;
 	}
+	/* The folder it sits in, Music/<artist>/<album> or Audiobooks/<author>/
+	 * <book>, and a book's names */
+	if (plen > strlen(rt->path)) {
+		const char *pb = abs + plen;
+
+		while (pb > abs && pb[-1] != '/') pb--;
+		snprintf(artist, sizeof artist, "%.*s", (int)(abs + plen - pb), pb);
+	}
+	if (!music && nt) {
+		tidy_book(abs, base, artist, tr, nt, book, sizeof book, book_folder, sizeof book_folder);
+		/* A book's files numbered in the order it plays now, by their names */
+		for (i = 0; i < nt; i++) {
+			order[i] = i;
+			loose[i] = tr[i].rel;
+		}
+		g_order_names = loose;
+		qsort(order, (size_t)nt, sizeof *order, by_order_name);
+		for (i = 0; i < nt; i++) place[order[i]] = i + 1;
+		for (k = nt, width = 1; k >= 10; k /= 10) width++;
+		if (width < 2) width = 2;
+	}
 	/* Each track's new name: from its tags, the disc in front when the album
-	 * is on more than one, in the album's own folder; or by the shelf's
-	 * rules, where it is */
+	 * is on more than one, in the album's own folder; a book's file as the
+	 * book and its place in it, "The Shining - 001.mp3", or the book alone
+	 * when it is one file; or by the shelf's rules, where it is */
 	for (i = 0; i < nt; i++)
 		if (!tr[i].tagged && !strchr(tr[i].rel, '/')) loose[nloose++] = tr[i].rel;
 	shared = ml_shared_prefix(loose, nloose);
@@ -658,7 +685,14 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 		char name[XFER_NAME_MAX + 1], ext[16];
 		int dl = (int)(file - tr[i].rel);
 
-		if (tr[i].tagged) {
+		if (!music && book[0] && dot) {
+			snprintf(ext, sizeof ext, "%s", dot);
+			for (k = 0; ext[k]; k++) ext[k] = (char)tolower((unsigned char)ext[k]);
+			if (nt == 1)
+				snprintf(it[n].to, sizeof it[n].to, "%s%s", book, ext);
+			else
+				snprintf(it[n].to, sizeof it[n].to, "%s - %0*d%s", book, width, place[i], ext);
+		} else if (tr[i].tagged) {
 			snprintf(ext, sizeof ext, "%s", dot ? dot : "");
 			for (k = 0; ext[k]; k++) ext[k] = (char)tolower((unsigned char)ext[k]);
 			if (!ml_tag_file_name(tr[i].track, tr[i].title, ext, name, sizeof name)) continue;
@@ -760,17 +794,11 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 	}
 	/* The folder: its album's name, or by the shelf's rules, by its artist
 	 * when it sits in one, Music/<artist>/<album>; a book's as Lore names it */
-	if (plen > strlen(rt->path)) {
-		const char *pb = abs + plen;
-
-		while (pb > abs && pb[-1] != '/') pb--;
-		snprintf(artist, sizeof artist, "%.*s", (int)(abs + plen - pb), pb);
-	}
 	it[n].to[0] = '\0';
 	if (album[0]) {
 		if (strcmp(album, base)) snprintf(it[n].to, sizeof it[n].to, "%s", album);
 	} else if (!music && nt) {
-		tidy_book_folder(abs, base, artist, tr, nt, it[n].to, sizeof it[n].to);
+		snprintf(it[n].to, sizeof it[n].to, "%s", book_folder);
 	} else if (!ml_tidy_folder(base, artist[0] ? artist : NULL, it[n].to, sizeof it[n].to)) {
 		it[n].to[0] = '\0';
 	}

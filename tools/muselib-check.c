@@ -275,6 +275,17 @@ static void shared_names(void)
 		album_case("a book's author in front", f, 3, strlen("JRR Tolkein - "), show, ren);
 	}
 	{
+		/* Two spaces after the last dash: the second isn't kept to start the
+		 * name, where it also kept the dots ("Wizard and Glass", on a card
+		 * of Eric's) */
+		const char *f[] = { "Author - (Series IV) The Title -  D01.01-16.mp3",
+		                    "Author - (Series IV) The Title -  D01.02-16.mp3",
+		                    "Author - (Series IV) The Title -  D23.15-15.mp3" };
+		const char *show[] = { "D01 01-16", "D01 02-16", "D23 15-15" };
+		const char *ren[] = { "D01 01-16.mp3", "D01 02-16.mp3", "D23 15-15.mp3" };
+		album_case("a second space after the dash", f, 3, strlen("Author - (Series IV) The Title - "), show, ren);
+	}
+	{
 		const char *f[] = { "The Test Book - 01.mp3", "The Test Book - 02.mp3", "The Test Book - 03.mp3" };
 		const char *show[] = { "The Test Book - 01", "The Test Book - 02", "The Test Book - 03" };
 		const char *ren[] = { "(unchanged)", "(unchanged)", "(unchanged)" };

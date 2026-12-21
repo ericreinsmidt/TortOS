@@ -471,7 +471,11 @@ void ml_track_name_in(const char *file, size_t shared, char *out, int n)
 
 	/* The shared part, and then a number it may have had in front of it:
 	 * "Weezer - 04 - Buddy Holly" is "04 - Buddy Holly" and then a title. */
-	if (shared && dot && p + shared < dot) p = after_number(p + shared, dot);
+	if (shared && dot && p + shared < dot) {
+		p += shared;
+		while (*p == ' ') p++;       /* "Title -  D01": a second space of its own */
+		p = after_number(p, dot);
+	}
 	len = dot && dot > p ? (int)(dot - p) : (int)strlen(p);
 	if (len >= n) len = n - 1;
 	memcpy(out, p, (size_t)len);
@@ -522,14 +526,18 @@ size_t ml_shared_prefix(const char *const *files, int n)
 
 bool ml_tidy_file_in(const char *name, size_t shared, char *out, size_t n)
 {
-	const char *dot = strrchr(name, '.'), *p = after_number(name, dot);
+	const char *dot = strrchr(name, '.'), *p = after_number(name, dot), *rest;
 	char cut[256];
 
 	if (!shared || !dot || p + shared >= dot) return ml_tidy_file(name, out, n);
+	/* Not the spaces after the cut: "Title -  D01.01.mp3" has a second of its
+	 * own, which would start the name and keep its dots */
+	for (rest = p + shared; *rest == ' '; rest++) ;
+	if (rest >= dot) return ml_tidy_file(name, out, n);
 	/* The file's own number and whatever joined it on stay as they are, so
 	 * "07 - The Zombies - Changes.mp3" is "07 - Changes.mp3"; then the rest
 	 * of the tidying, if it wants any. */
-	if ((size_t)snprintf(cut, sizeof cut, "%.*s%s", (int)(p - name), name, p + shared) >= sizeof cut)
+	if ((size_t)snprintf(cut, sizeof cut, "%.*s%s", (int)(p - name), name, rest) >= sizeof cut)
 		return false;
 	if (ml_tidy_file(cut, out, n)) return true;
 	return (size_t)snprintf(out, n, "%s", cut) < n;
