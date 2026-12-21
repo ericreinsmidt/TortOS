@@ -1011,17 +1011,25 @@ async function getArt(n, fails, notes) {
 /* Album covers: MusicBrainz names the release, the device picks it by Muse's
  * track-count rule (the first hit is often a single of the same name), and
  * the Cover Art Archive has its front at 500px. MusicBrainz asks for a request
- * a second at most, so searches are spaced out. */
+ * a second at most, so searches are spaced out. It answers 503 when it is
+ * busy, and a busy answer is often gone a few seconds on, so the same search
+ * is asked again after 3, 6 and 12 seconds before the run stops: stopping at
+ * the first one ended many a run that would have gone through. */
 const CAA = 'https://coverartarchive.org/release-group/';
+const MB_BUSY_WAITS = [3000, 6000, 12000];
 let mbLast = 0;
 
 async function musicbrainz(url) {
-	const wait = mbLast + 1100 - Date.now();
-	if (wait > 0) await new Promise((ok) => setTimeout(ok, wait));
-	mbLast = Date.now();
-	const r = await fetch(url, { headers: { Accept: 'application/json' } });
-	if (r.status === 503) throw new Error('MusicBrainz is busy. Try again in a minute.');
-	return r.ok ? r.text() : null;
+	for (let busy = 0; ; busy++) {
+		const wait = mbLast + 1100 - Date.now();
+		if (wait > 0) await new Promise((ok) => setTimeout(ok, wait));
+		mbLast = Date.now();
+		const r = await fetch(url, { headers: { Accept: 'application/json' } });
+		if (r.status !== 503) return r.ok ? r.text() : null;
+		if (busy === MB_BUSY_WAITS.length) throw new Error('MusicBrainz is busy. Try again in a minute.');
+		say('MusicBrainz is busy, asking again in ' + MB_BUSY_WAITS[busy] / 1000 + ' seconds');
+		await new Promise((ok) => setTimeout(ok, MB_BUSY_WAITS[busy]));
+	}
 }
 
 async function getAlbums(n, fails) {
