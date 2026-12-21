@@ -368,6 +368,15 @@ static void series_case(const char *folder, const char *want)
 	      got ? out : "(none)", want ? want : "(none)");
 }
 
+static void label_case(const char *name, const char *path, const char *title, const char *want)
+{
+	char out[128];
+	const char *got = ml_book_label(name, path, title, out, sizeof out);
+
+	CHECK(!strcmp(got, want), "\"%s\" (%s) under \"%s\" is listed \"%s\", wanted \"%s\"", name, path, title,
+	      got, want);
+}
+
 static void drop_case(const char *name, const char *title, const char *want)
 {
 	char out[128];
@@ -389,6 +398,13 @@ static void book_names(void)
 	series_case("Banks, Iain M - Culture 10 - The Hydrogen Sonata", NULL);
 	series_case("Bk 1 - Title", NULL);
 	series_case("Stephen King - The Stand", NULL);
+	printf("a book's tracks as Lore lists them\n");
+	label_case("Revival", "Audiobooks/Revival/001 Revival.mp3", "Revival", "001");
+	label_case("Revival", "Audiobooks/Revival/124 Revival.mp3", "Revival", "124");
+	label_case("The Shining", "Audiobooks/Shining/1-03 The Shining.mp3", "Shining", "1-03");
+	label_case("The Hobbit 01-03", "Audiobooks/Hobbit/JRR Tolkien - The Hobbit 01-03.mp3", "The Hobbit", "01-03");
+	label_case("Chapter One", "Audiobooks/Book/01 Chapter One.mp3", "The Book", "Chapter One");
+	label_case("Revival", "Audiobooks/Revival/Revival.mp3", "Revival", "Revival");
 	printf("a book's author and title\n");
 	book_case("the Hobbit, by its tags", "JRR Tolkien - The Hobbit", NULL,
 	          "The Hobbit 01-01", "JRR Tolkein", "The Hobbit", NULL, 218,

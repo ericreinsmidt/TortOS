@@ -211,6 +211,12 @@ bool ml_book_series(const char *folder, char *out, size_t n);
  * with the title, or nothing would be left. */
 const char *ml_drop_title(const char *name, const char *title, char *out, size_t n);
 
+/* What Lore lists a book's track as: ml_drop_title's, or where that would be
+ * only the book's title again - a book whose files are "001 Revival.mp3" in
+ * "Revival" lists 124 "Revival"s - the number its file `path` starts with,
+ * "001". `name` when its file has none. */
+const char *ml_book_label(const char *name, const char *path, const char *title, char *out, size_t n);
+
 /* The album `track` - a path relative to the root - is in, or -1. By folder,
  * not by name: two artists can each have a "Greatest Hits", and the folder is
  * the one thing that tells them apart. */

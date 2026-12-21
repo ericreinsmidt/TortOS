@@ -426,6 +426,24 @@ const char *ml_drop_title(const char *name, const char *title, char *out, size_t
 	return out;
 }
 
+static const char *after_number(const char *file, const char *dot);
+
+const char *ml_book_label(const char *name, const char *path, const char *title, char *out, size_t n)
+{
+	const char *got = ml_drop_title(name, title, out, n), *file, *dot, *start, *end;
+
+	if (got != name || strcasecmp(past_article(name), past_article(title))) return got;
+	/* Nothing but the book's title, "001 Revival.mp3" in "Revival": the
+	 * number its file starts with, and any disc's with it ("1-03") */
+	file = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
+	dot = strrchr(file, '.');
+	start = after_number(file, dot);
+	if (start == file) return name;
+	for (end = start; end > file && strchr(" -._", end[-1]); end--) ;
+	if ((size_t)snprintf(out, n, "%.*s", (int)(end - file), file) >= n) return name;
+	return out;
+}
+
 bool ml_tidy_folder(const char *name, const char *artist, char *out, size_t n)
 {
 	char s[128];

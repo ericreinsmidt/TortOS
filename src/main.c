@@ -9708,8 +9708,8 @@ static unsigned np_draw(app *a, const mu_now *mn, const char *next)
 		 * does the card drawn when there is none. */
 		const ml_book_names *bn = book_names(book);
 		char chap[128], file[128];
-		const char *where = ml_drop_title(g_muse.tracks[g_muse.albums[book].first + mn->index].name,
-		                                  bn->title, file, sizeof file);
+		const ml_track *now = &g_muse.tracks[g_muse.albums[book].first + mn->index];
+		const char *where = ml_book_label(now->name, now->path, bn->title, file, sizeof file);
 
 		if (musec_chapters() > 1) {
 			chapter_label(musec_chapter_now() < 0 ? 0 : musec_chapter_now(), chap, sizeof chap);
@@ -11607,7 +11607,7 @@ static muse_exit muse_now_screen(app *a)
 					break;
 				}
 			}
-			if (bn && ml_drop_title(next, bn->title, file, sizeof file) == file)
+			if (bn && ml_book_label(next, nt, bn->title, file, sizeof file) == file)
 				snprintf(next, sizeof next, "%s", file);
 		}
 
@@ -11851,7 +11851,7 @@ static muse_exit muse_tracks(app *a, int album, bool now)
 			rows[n] = (menu_row){ t->name, v, true };
 			/* Under a heading that names the book, "The Hobbit 01-03" is
 			 * "01-03" */
-			if (bn) rows[n].label = ml_drop_title(t->name, bn->title, shown[i], sizeof shown[i]);
+			if (bn) rows[n].label = ml_book_label(t->name, t->path, bn->title, shown[i], sizeof shown[i]);
 		}
 		items = n;
 		if (sel >= items) sel = items ? items - 1 : 0;
