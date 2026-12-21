@@ -828,6 +828,26 @@ int main(void)
 		      exists("%s/Music/Band/Junk/%s", c, "notes.txt") && exists("%s/Music/Band/Junk/%s", c, "01 - A.mp3"),
 		      "gone and kept as listed");
 
+		/* A download's web page goes, and a folder with nothing in it; one
+		 * with anything at all in it stays, a hidden file included */
+		snprintf(p, sizeof p, "%s/Music/Band/web", c);                          mkdir(p, 0777);
+		snprintf(p, sizeof p, "%s/Music/Band/web/01 - A.mp3", c);               mktagged(p, "A", "Web", "1", NULL);
+		snprintf(p, sizeof p, "%s/Music/Band/web/Newsletter.htm", c);           mkfile(p, "<html>");
+		snprintf(p, sizeof p, "%s/Music/Band/web/[Complete 10F]", c);           mkdir(p, 0777);
+		snprintf(p, sizeof p, "%s/Music/Band/web/Scans", c);                    mkdir(p, 0777);
+		snprintf(p, sizeof p, "%s/Music/Band/web/Scans/back.jpg", c);           mkfile(p, "back");
+		snprintf(p, sizeof p, "%s/Music/Band/web/Hidden", c);                   mkdir(p, 0777);
+		snprintf(p, sizeof p, "%s/Music/Band/web/Hidden/.DS_Store", c);         mkfile(p, "finder");
+		CHECK(req("GET", "/api/tidy?p=music/Band/web", g_cookie, NULL, 0, body, sizeof body) == 200 &&
+		      strstr(body, "\"from\":\"Newsletter.htm\",\"to\":\"\",\"folder\":false,\"skip\":false,\"remove\":true") &&
+		      strstr(body, "\"from\":\"[Complete 10F]/\",\"to\":\"\",\"folder\":false,\"skip\":false,\"remove\":true") &&
+		      !strstr(body, "Scans") && !strstr(body, "Hidden"),
+		      "a web page and an empty folder go, folders with something in them stay: %s", body);
+		CHECK(req("POST", "/api/tidy?p=music/Band/web", g_cookie, NULL, 0, body, sizeof body) == 200 &&
+		      strstr(body, "\"removed\":2") && !exists("%s/Music/Band/Web/%s", c, "[Complete 10F]") &&
+		      !exists("%s/Music/Band/Web/%s", c, "Newsletter.htm") && exists("%s/Music/Band/Web/%s", c, "Scans") &&
+		      exists("%s/Music/Band/Web/%s", c, "Hidden"), "and the tidy removed them: %s", body);
+
 		/* A cover already there stays the cover; a disc's folder empties of its notes */
 		snprintf(p, sizeof p, "%s/Music/Band/kept", c);                  mkdir(p, 0777);
 		snprintf(p, sizeof p, "%s/Music/Band/kept/cover.png", c);        mkfile(p, "the cover");

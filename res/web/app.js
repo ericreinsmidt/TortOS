@@ -417,13 +417,14 @@ function canTidy(path) { return /^(music|books)\/./.test(path); }
 /* What kinds of file are going, in words, for the line over the removals */
 function goneKinds(items) {
 	const ext = (n) => n.slice(n.lastIndexOf('.') + 1).toLowerCase();
-	const exts = new Set(items.map((i) => ext(i.from)));
+	const exts = new Set(items.filter((i) => !i.from.endsWith('/')).map((i) => ext(i.from)));
 	const has = (list) => list.some((e) => exts.has(e));
 	const kinds = [];
 	if (has(['m3u', 'm3u8', 'pls'])) kinds.push('playlists');
-	if (has(['nfo', 'srr', 'srs', 'sfv', 'nzb', 'par2', 'md5', 'sha1', 'accurip', 'url', 'log']))
+	if (has(['nfo', 'srr', 'srs', 'sfv', 'nzb', 'par2', 'md5', 'sha1', 'accurip', 'url', 'log', 'htm', 'html']))
 		kinds.push('release and download notes');
 	if (has(['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp'])) kinds.push('photos of the disc and its rip');
+	if (items.some((i) => i.from.endsWith('/'))) kinds.push('empty folders');
 	return kinds.length > 1 ? kinds.slice(0, -1).join(', ') + ' and ' + kinds[kinds.length - 1]
 	                        : kinds[0] || 'files that are not music';
 }

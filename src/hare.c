@@ -327,7 +327,7 @@ void hare_set_after_rename(void (*fn)(const char *from, const char *to, bool tid
  * reason the tracks keep their names when new ones would change the order a
  * folder plays in by name (tidy_reorders), as a book always does. */
 #define TIDY_MAX   2000
-#define TIDY_ITEMS (TIDY_MAX + 66)      /* every track, 64 removals, the cover, the folder */
+#define TIDY_ITEMS (TIDY_MAX + 82)      /* every track, 64 removals, 16 empty folders, the cover, the folder */
 #define TIDY_TOO_MANY (-2)
 typedef struct {
 	/* inside the folder: "Disc 2/" in front for a track in a disc's own */
@@ -422,13 +422,14 @@ static bool is_picture(const char *name)
 }
 
 /* A file in an album's folder that isn't music and nobody keeps: a playlist,
- * a release's or a download's notes and checksums, or a photo of the disc or
- * of its rip log ("proof", "tracklist", "log" as a word of its name). A
- * booklet, a scan or a cover is kept, and so is anything else. */
+ * a release's or a download's notes and checksums and the web pages that come
+ * with them, or a photo of the disc or of its rip log ("proof", "tracklist",
+ * "log" as a word of its name). A booklet, a scan or a cover is kept, and so
+ * is anything else. */
 static bool tidy_junk(const char *name)
 {
 	static const char *const exts[] = { "nfo", "m3u", "m3u8", "pls", "sfv", "srr", "srs", "nzb",
-	                                    "par2", "md5", "sha1", "accurip", "url", "log" };
+	                                    "par2", "md5", "sha1", "accurip", "url", "log", "htm", "html" };
 	const char *p;
 
 	if (ext_in(name, exts, sizeof exts / sizeof exts[0])) return true;
@@ -627,7 +628,7 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 	static int order[TIDY_MAX], place[TIDY_MAX];
 	char book[XFER_NAME_MAX + 1] = "", book_folder[XFER_NAME_MAX + 16] = "";
 	int width = 2;
-	static char other[64][XFER_NAME_MAX + 16];
+	static char other[64][XFER_NAME_MAX + 16], empty[16][XFER_NAME_MAX + 1];
 	const char *base = strrchr(abs, '/') + 1;
 	size_t plen = (size_t)(base - 1 - abs);
 	bool music = !strcmp(rt->name, "music");
@@ -636,7 +637,7 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 	struct dirent *e;
 	size_t shared;
 	DIR *d;
-	int n = 0, nt = 0, nsub = 0, nloose = 0, ndirs = 0, nother = 0, i, k, discs[100] = { 0 }, ndiscs = 0;
+	int n = 0, nt = 0, nsub = 0, nloose = 0, ndirs = 0, nother = 0, nempty = 0, i, k, discs[100] = { 0 }, ndiscs = 0;
 	char album[XFER_NAME_MAX + 1] = "";
 
 	*tracks = 0;
@@ -655,9 +656,20 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 			nt++;
 		} else if (snprintf(path, sizeof path, "%s/%s", abs, e->d_name) < (int)sizeof path &&
 		           stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
+			DIR *inner;
+			struct dirent *ie;
+			bool bare = true;
+
 			ndirs++;
 			if (music && nsub < 16 && disc_folder(e->d_name))
 				snprintf(sub[nsub++], sizeof sub[0], "%s", e->d_name);
+			/* A folder with nothing at all in it, a hidden file included */
+			if (nempty < 16 && (inner = opendir(path))) {
+				while (bare && (ie = readdir(inner)))
+					if (strcmp(ie->d_name, ".") && strcmp(ie->d_name, "..")) bare = false;
+				closedir(inner);
+				if (bare) snprintf(empty[nempty++], sizeof empty[0], "%s", e->d_name);
+			}
 		} else if (nother < 64) {
 			snprintf(other[nother++], sizeof other[0], "%s", e->d_name);
 		}
@@ -839,6 +851,15 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 				else if ((sa[0] && strstr(sq, sa)) || (sb[0] && !strcmp(sq, sb))) r = 1;
 				if (r > rank) { rank = r; pick = i; }
 			}
+		}
+		/* An empty folder inside an album or a book goes too, listed with a
+		 * slash after its name, "[Complete 10F]/" */
+		for (i = 0; nt && i < nempty && n < max - 2; i++) {
+			snprintf(it[n].from, sizeof it[n].from, "%s/", empty[i]);
+			it[n].to[0] = '\0';
+			it[n].folder = it[n].skip = false;
+			it[n].remove = true;
+			n++;
 		}
 		if (pick >= 0 && !has_cover) {
 			const char *dot = strrchr(other[pick], '.');
@@ -1945,7 +1966,7 @@ static void on_request(httpd_req *r, bool done, void *ctx)
 			for (i = 0; i < n; i++) {
 				if (!it[i].remove) continue;
 				if (snprintf(from, sizeof from, "%s/%s", abs, it[i].from) < (int)sizeof from &&
-				    unlink(from) == 0)
+				    (from[strlen(from) - 1] == '/' ? rmdir(from) : unlink(from)) == 0)
 					removed++;
 				else
 					skipped++;
