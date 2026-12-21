@@ -316,10 +316,11 @@ void hare_set_after_rename(void (*fn)(const char *from, const char *to, bool tid
  * were an album called "Disc 1". What isn't music goes too: playlists,
  * release and download notes, and photos of a disc or its rip log
  * (tidy_junk), so an album's folder is its tracks, its cover as cover.jpg,
- * and any booklet or scans. A track with no title in its tags,
- * and every name in Audiobooks, whose tags name the book rather than the
- * file, go by the shelf's own rules for names (muselib's ml_tidy_file and
- * ml_tidy_folder).
+ * and any booklet or scans; and so does a book's, its cover the one Lore
+ * finds by its name. A track with no title in its tags goes by the shelf's
+ * own rules for names (muselib's ml_tidy_file and ml_tidy_folder); a book,
+ * whose tags name the book rather than its files, is named as Lore names it,
+ * its files after it in the order they play (tidy_book).
  *
  * A folder is tidied whole or not at all: one with more than TIDY_MAX tracks
  * is refused, since half a book renamed plays out of order. For the same
@@ -597,7 +598,7 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 			ndirs++;
 			if (music && nsub < 16 && disc_folder(e->d_name))
 				snprintf(sub[nsub++], sizeof sub[0], "%s", e->d_name);
-		} else if (music && nother < 64) {
+		} else if (nother < 64) {
 			snprintf(other[nother++], sizeof other[0], "%s", e->d_name);
 		}
 	}

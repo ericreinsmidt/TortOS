@@ -466,7 +466,8 @@ async function tidyShow() {
 		if (cls === 'gone') {
 			const note = document.createElement('p');
 			note.className = 'gonenote';
-			note.textContent = 'Not music: ' + goneKinds(items) + '. Removed for good; the card has no trash.';
+			note.textContent = (here.startsWith('books/') ? 'Not part of the book: ' : 'Not music: ') +
+				goneKinds(items) + '. Removed for good; the card has no trash.';
 			box.append(note);
 		}
 		const ul = document.createElement('ul');

@@ -855,6 +855,22 @@ int main(void)
 		      strstr(body, "\"to\":\"The Book\",\"folder\":true"),
 		      "a book's lone file and its folder named for the book: %s", body);
 
+		/* What isn't part of a book goes as it does from an album, and its
+		 * cover is named for Lore to find */
+		snprintf(p, sizeof p, "%s/Audiobooks/Junk Book", c);                         mkdir(p, 0777);
+		snprintf(p, sizeof p, "%s/Audiobooks/Junk Book/Junk Book - 01.mp3", c);      mkfile(p, "a");
+		snprintf(p, sizeof p, "%s/Audiobooks/Junk Book/Junk Book - 02.mp3", c);      mkfile(p, "b");
+		snprintf(p, sizeof p, "%s/Audiobooks/Junk Book/Junk Book.nzb", c);           mkfile(p, "nzb");
+		snprintf(p, sizeof p, "%s/Audiobooks/Junk Book/Junk Book.nfo", c);           mkfile(p, "nfo");
+		snprintf(p, sizeof p, "%s/Audiobooks/Junk Book/Junk Book-Cover.jpg", c);     mkfile(p, "cover");
+		snprintf(p, sizeof p, "%s/Audiobooks/Junk Book/Junk Book.jpg", c);           mkfile(p, "another");
+		CHECK(req("GET", "/api/tidy?p=books/Junk%20Book", g_cookie, NULL, 0, body, sizeof body) == 200 &&
+		      strstr(body, "\"from\":\"Junk Book.nzb\",\"to\":\"\",\"folder\":false,\"skip\":false,\"remove\":true") &&
+		      strstr(body, "\"from\":\"Junk Book.nfo\",\"to\":\"\"") &&
+		      strstr(body, "\"from\":\"Junk Book-Cover.jpg\",\"to\":\"cover.jpg\"") &&
+		      !strstr(body, "\"from\":\"Junk Book.jpg\"") && !strstr(body, "Junk Book - 01.mp3\",\"to"),
+		      "a book's notes go, its cover named, its tidy files left: %s", body);
+
 		/* A book's folder is named as Lore names the book, its series kept */
 		snprintf(p, sizeof p, "%s/Audiobooks/NMR- Writer - 'Saga', Bk 2 - Second  (NMR", c);    mkdir(p, 0777);
 		snprintf(p, sizeof p, "%s/Audiobooks/NMR- Writer - 'Saga', Bk 2 - Second  (NMR/01.mp3", c);
