@@ -558,7 +558,8 @@ the album's name from the tags, less a "Disc 1" at its end. A picture of the
 cover becomes `cover.jpg`, unless there is one already, and what isn't music
 is removed: playlists, a release's or a download's notes and checksums, and
 photos of the disc or its rip log. Booklets and scans stay. In an artist's
-folder it asks you to open an album.
+folder it names the folder for the artist every album in it is tagged with,
+and leaves it as it is when they don't agree.
 
 In a book's folder in `Audiobooks/`, the folder is named the way Lore names
 the book, author and title, or the title alone in an author's folder, and a

@@ -521,6 +521,66 @@ static bool tidy_reorders(const tidy_item *it, int n, const tidy_track *tr, int 
 	return false;
 }
 
+/* Who a folder of tracks is by, as Muse files an album under its artist
+ * (src/muse/tags.h): the album artist when the tracks that carry one all
+ * agree; failing that, the artist when every track has one and they agree.
+ * False with no clear answer, or no tracks. */
+static bool tidy_folder_artist(const char *dir, char *out, size_t n)
+{
+	char path[XFER_PATH_MAX + 32], album_artist[128] = "", artist[128] = "";
+	bool album_artists_agree = true, artists_agree = true;
+	struct dirent *e;
+	file_tags t;
+	DIR *d;
+	int tracks = 0;
+
+	if (!(d = opendir(dir))) return false;
+	while ((e = readdir(d)) && tracks < TIDY_MAX) {
+		if (e->d_name[0] == '.' || !ml_is_audio(e->d_name) ||
+		    snprintf(path, sizeof path, "%s/%s", dir, e->d_name) >= (int)sizeof path)
+			continue;
+		tracks++;
+		if (!tags_read(path, &t)) memset(&t, 0, sizeof t);
+		if (t.album_artist[0]) {
+			if (!album_artist[0]) snprintf(album_artist, sizeof album_artist, "%s", t.album_artist);
+			else if (strcmp(album_artist, t.album_artist)) album_artists_agree = false;
+		}
+		if (!t.artist[0]) artists_agree = false;
+		else if (!artist[0]) snprintf(artist, sizeof artist, "%s", t.artist);
+		else if (strcmp(artist, t.artist)) artists_agree = false;
+	}
+	closedir(d);
+	if (album_artist[0] && album_artists_agree) return ml_safe_name(album_artist, out, n);
+	if (tracks && artist[0] && artists_agree) return ml_safe_name(artist, out, n);
+	return false;
+}
+
+/* An artist's folder, Music/<artist> with albums in it, named for the artist
+ * every album in it is by. `to` left empty when they don't all say the same,
+ * one says nothing, or the name would not change: the shelf's rules for an
+ * album would make "Ramones-Rocket To Russia" of one named for a download. */
+static void tidy_artist_folder(const char *abs, const char *base, char *to, size_t n)
+{
+	char path[XFER_PATH_MAX + 32], who[XFER_NAME_MAX + 1], name[XFER_NAME_MAX + 1] = "";
+	struct dirent *e;
+	struct stat st;
+	DIR *d;
+	int albums = 0;
+
+	to[0] = '\0';
+	if (!(d = opendir(abs))) return;
+	while ((e = readdir(d)) && albums < 64) {
+		if (e->d_name[0] == '.' || snprintf(path, sizeof path, "%s/%s", abs, e->d_name) >= (int)sizeof path ||
+		    stat(path, &st) != 0 || !S_ISDIR(st.st_mode))
+			continue;
+		if (!tidy_folder_artist(path, who, sizeof who)) { name[0] = '\0'; albums = -1; break; }
+		if (!albums++) snprintf(name, sizeof name, "%s", who);
+		else if (strcmp(name, who)) { name[0] = '\0'; albums = -1; break; }
+	}
+	closedir(d);
+	if (albums > 0 && name[0] && strcmp(name, base) && xfer_name_ok(name)) snprintf(to, n, "%s", name);
+}
+
 /* A book's names as Lore names the book. Its folder: "Author - Title", or
  * "Title" in an author's folder, with a series and the book's number kept
  * from the old name between them ("Stephen King - The Dark Tower, Bk 1 - The
@@ -800,6 +860,8 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 		if (strcmp(album, base)) snprintf(it[n].to, sizeof it[n].to, "%s", album);
 	} else if (!music && nt) {
 		snprintf(it[n].to, sizeof it[n].to, "%s", book_folder);
+	} else if (music && !nt) {
+		tidy_artist_folder(abs, base, it[n].to, sizeof it[n].to);
 	} else if (!ml_tidy_folder(base, artist[0] ? artist : NULL, it[n].to, sizeof it[n].to)) {
 		it[n].to[0] = '\0';
 	}

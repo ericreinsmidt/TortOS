@@ -238,16 +238,18 @@ static void mkfile(const char *path, const char *text)
 
 /* An MP3 with an ID3v2.3 tag: its title, album, track and disc, any of them
  * NULL to leave out, then a little of something that stands for audio */
-static void mktagged(const char *path, const char *title, const char *album,
-                     const char *track, const char *disc)
+/* With who it is by: the artist (TPE1) and the album artist (TPE2) */
+static void mktagged_by(const char *path, const char *title, const char *album,
+                        const char *track, const char *disc, const char *artist, const char *album_artist)
 {
-	const char *ids[4] = { "TIT2", "TALB", "TRCK", "TPOS" }, *vals[4] = { title, album, track, disc };
+	const char *ids[6] = { "TIT2", "TALB", "TRCK", "TPOS", "TPE1", "TPE2" };
+	const char *vals[6] = { title, album, track, disc, artist, album_artist };
 	unsigned char tag[1024];
 	size_t n = 10, k, len;
 	FILE *f;
 
 	memcpy(tag, "ID3\3\0\0", 6);
-	for (k = 0; k < 4; k++) {
+	for (k = 0; k < 6; k++) {
 		if (!vals[k]) continue;
 		len = strlen(vals[k]) + 1;
 		memcpy(tag + n, ids[k], 4);
@@ -261,6 +263,12 @@ static void mktagged(const char *path, const char *title, const char *album,
 	fwrite(tag, 1, n, f);
 	for (k = 0; k < 64; k++) fputc(0xff, f);
 	fclose(f);
+}
+
+static void mktagged(const char *path, const char *title, const char *album,
+                     const char *track, const char *disc)
+{
+	mktagged_by(path, title, album, track, disc, NULL, NULL);
 }
 
 /* What Tidy names told the launcher, as it would be told */
@@ -845,6 +853,33 @@ int main(void)
 		/* An artist's folder holds albums, not tracks */
 		CHECK(req("GET", "/api/tidy?p=music/Band", g_cookie, NULL, 0, body, sizeof body) == 200 &&
 		      strstr(body, "\"tracks\":0,\"folders\":"), "an artist's folder says so: %s", body);
+
+		/* An artist's folder named for a download takes the artist its
+		 * albums agree on, the album artist before the artist; one whose
+		 * albums disagree, or say nothing, keeps its name */
+		snprintf(p, sizeof p, "%s/Music/Artist-An.Album-FLAC-2020-GRP", c);                       mkdir(p, 0777);
+		snprintf(p, sizeof p, "%s/Music/Artist-An.Album-FLAC-2020-GRP/An Album", c);              mkdir(p, 0777);
+		snprintf(p, sizeof p, "%s/Music/Artist-An.Album-FLAC-2020-GRP/An Album/01 a.mp3", c);
+		mktagged_by(p, "A", "An Album", "1", NULL, "The Artist & Friend", "The Artist");
+		snprintf(p, sizeof p, "%s/Music/Artist-An.Album-FLAC-2020-GRP/An Album/02 b.mp3", c);
+		mktagged_by(p, "B", "An Album", "2", NULL, "The Artist & Friend", "The Artist");
+		CHECK(req("GET", "/api/tidy?p=music/Artist-An.Album-FLAC-2020-GRP", g_cookie, NULL, 0, body, sizeof body) == 200 &&
+		      strstr(body, "\"to\":\"The Artist\",\"folder\":true"), "an artist's folder named for its artist: %s", body);
+		snprintf(p, sizeof p, "%s/Music/Two-Artists-WEB", c);                                     mkdir(p, 0777);
+		snprintf(p, sizeof p, "%s/Music/Two-Artists-WEB/One", c);                                 mkdir(p, 0777);
+		snprintf(p, sizeof p, "%s/Music/Two-Artists-WEB/One/01 a.mp3", c);
+		mktagged_by(p, "A", "One", "1", NULL, "First", NULL);
+		snprintf(p, sizeof p, "%s/Music/Two-Artists-WEB/Two", c);                                 mkdir(p, 0777);
+		snprintf(p, sizeof p, "%s/Music/Two-Artists-WEB/Two/01 a.mp3", c);
+		mktagged_by(p, "A", "Two", "1", NULL, "Second", NULL);
+		CHECK(req("GET", "/api/tidy?p=music/Two-Artists-WEB", g_cookie, NULL, 0, body, sizeof body) == 200 &&
+		      !strstr(body, "\"folder\":true"), "albums by two artists leave the folder's name: %s", body);
+		snprintf(p, sizeof p, "%s/Music/Two-Artists-WEB/Two/01 a.mp3", c);
+		mktagged_by(p, "A", "Two", "1", NULL, "First", NULL);
+		snprintf(p, sizeof p, "%s/Music/Two-Artists-WEB/Untagged", c);                            mkdir(p, 0777);
+		snprintf(p, sizeof p, "%s/Music/Two-Artists-WEB/Untagged/01 a.mp3", c);                   mkfile(p, "a");
+		CHECK(req("GET", "/api/tidy?p=music/Two-Artists-WEB", g_cookie, NULL, 0, body, sizeof body) == 200 &&
+		      !strstr(body, "\"folder\":true"), "and so does an album that says nothing: %s", body);
 
 		/* A book's one file is named for the book, as Lore names it */
 		snprintf(p, sizeof p, "%s/Audiobooks", c);                       mkdir(p, 0777);
