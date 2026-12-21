@@ -840,7 +840,7 @@ int main(void)
 		snprintf(p, sizeof p, "%s/Music/Some_Download-xpost", c);          mkdir(p, 0777);
 		snprintf(p, sizeof p, "%s/Music/Some_Download-xpost/part.01", c);  mkfile(p, "part");
 		CHECK(req("GET", "/api/tidy?p=music/Some_Download-xpost", g_cookie, NULL, 0, body, sizeof body) == 200 &&
-		      !strcmp(body, "{\"tracks\":0,\"folders\":0,\"items\":[]}"), "nothing to tidy where there is no music: %s", body);
+		      !strcmp(body, "{\"tracks\":0,\"folders\":0,\"keep_order\":false,\"items\":[]}"), "nothing to tidy where there is no music: %s", body);
 
 		/* An artist's folder holds albums, not tracks */
 		CHECK(req("GET", "/api/tidy?p=music/Band", g_cookie, NULL, 0, body, sizeof body) == 200 &&
@@ -853,6 +853,59 @@ int main(void)
 		CHECK(req("GET", "/api/tidy?p=books/Book", g_cookie, NULL, 0, body, sizeof body) == 200 &&
 		      strstr(body, "\"to\":\"Book Part 01.mp3\"") && !strstr(body, "The Book.mp3"),
 		      "a book's file by its name, not its tags: %s", body);
+
+		/* A book plays by its names, so names that would change its order
+		 * aren't given: "D01-22" plays first, and as "D01-22" beside
+		 * "D01 01-20" it would come after */
+		snprintf(p, sizeof p, "%s/Audiobooks/Order", c);                        mkdir(p, 0777);
+		snprintf(p, sizeof p, "%s/Audiobooks/Order/X - D01-22.mp3", c);         mkfile(p, "first");
+		snprintf(p, sizeof p, "%s/Audiobooks/Order/X - D01.01-20.mp3", c);      mkfile(p, "second");
+		snprintf(p, sizeof p, "%s/Audiobooks/Order/X - D01.02-20.mp3", c);      mkfile(p, "third");
+		snprintf(p, sizeof p, "%s/Audiobooks/Order/notes.nfo", c);              mkfile(p, "nfo");
+		CHECK(req("GET", "/api/tidy?p=books/Order", g_cookie, NULL, 0, body, sizeof body) == 200 &&
+		      strstr(body, "\"keep_order\":true") && !strstr(body, ".mp3"),
+		      "names that would reorder a book aren't given: %s", body);
+		CHECK(req("POST", "/api/tidy?p=books/Order", g_cookie, NULL, 0, body, sizeof body) == 200 &&
+		      strstr(body, "\"renamed\":0") && exists("%s/Audiobooks/Order/%s", c, "X - D01-22.mp3"),
+		      "and the tidy keeps them: %s", body);
+
+		/* An album with no numbers in its tags plays by name too; one whose
+		 * tags number every track plays by them, whatever the names */
+		snprintf(p, sizeof p, "%s/Music/Band/order", c);                        mkdir(p, 0777);
+		snprintf(p, sizeof p, "%s/Music/Band/order/a.mp3", c);                  mktagged(p, "Zebra", "Order", NULL, NULL);
+		snprintf(p, sizeof p, "%s/Music/Band/order/b.mp3", c);                  mktagged(p, "Apple", "Order", NULL, NULL);
+		CHECK(req("GET", "/api/tidy?p=music/Band/order", g_cookie, NULL, 0, body, sizeof body) == 200 &&
+		      strstr(body, "\"keep_order\":true") && !strstr(body, "Zebra.mp3") &&
+		      strstr(body, "\"to\":\"Order\",\"folder\":true"),
+		      "an album played by name keeps its order, its folder still named: %s", body);
+		snprintf(p, sizeof p, "%s/Music/Band/numbered", c);                     mkdir(p, 0777);
+		snprintf(p, sizeof p, "%s/Music/Band/numbered/a.mp3", c);               mktagged(p, "Zebra", "Numbered", "2", NULL);
+		snprintf(p, sizeof p, "%s/Music/Band/numbered/b.mp3", c);               mktagged(p, "Apple", "Numbered", "1", NULL);
+		CHECK(req("GET", "/api/tidy?p=music/Band/numbered", g_cookie, NULL, 0, body, sizeof body) == 200 &&
+		      strstr(body, "\"keep_order\":false") && strstr(body, "\"to\":\"02 - Zebra.mp3\"") &&
+		      strstr(body, "\"to\":\"01 - Apple.mp3\""),
+		      "an album its tags number is renamed: %s", body);
+
+		/* A book is tidied whole or not at all: past the limit, refused */
+		snprintf(p, sizeof p, "%s/Audiobooks/Long", c);                         mkdir(p, 0777);
+		{
+			int i;
+
+			for (i = 1; i <= 2001; i++) {
+				snprintf(p, sizeof p, "%s/Audiobooks/Long/Long.Book.%04d.mp3", c, i);
+				mkfile(p, "");
+			}
+			CHECK(req("GET", "/api/tidy?p=books/Long", g_cookie, NULL, 0, body, sizeof body) == 413,
+			      "a book past the limit was offered a tidy: %s", body);
+			CHECK(req("POST", "/api/tidy?p=books/Long", g_cookie, NULL, 0, body, sizeof body) == 413 &&
+			      exists("%s/Audiobooks/Long/%s", c, "Long.Book.0001.mp3") &&
+			      exists("%s/Audiobooks/Long/%s", c, "Long.Book.2001.mp3"), "a refused book lost names");
+			snprintf(p, sizeof p, "%s/Audiobooks/Long/Long.Book.2001.mp3", c);
+			unlink(p);
+			CHECK(req("POST", "/api/tidy?p=books/Long", g_cookie, NULL, 0, body, sizeof body) == 200 &&
+			      strstr(body, "\"renamed\":2000") && exists("%s/Audiobooks/Long/%s", c, "Long Book 2000.mp3"),
+			      "a book at the limit tidied whole: %.200s", body);
+		}
 		hare_set_after_rename(NULL);
 	}
 

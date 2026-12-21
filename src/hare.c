@@ -319,8 +319,15 @@ void hare_set_after_rename(void (*fn)(const char *from, const char *to, bool tid
  * and any booklet or scans. A track with no title in its tags,
  * and every name in Audiobooks, whose tags name the book rather than the
  * file, go by the shelf's own rules for names (muselib's ml_tidy_file and
- * ml_tidy_folder). */
-#define TIDY_MAX 400
+ * ml_tidy_folder).
+ *
+ * A folder is tidied whole or not at all: one with more than TIDY_MAX tracks
+ * is refused, since half a book renamed plays out of order. For the same
+ * reason the tracks keep their names when new ones would change the order a
+ * folder plays in by name (tidy_reorders), as a book always does. */
+#define TIDY_MAX   2000
+#define TIDY_ITEMS (TIDY_MAX + 66)      /* every track, 64 removals, the cover, the folder */
+#define TIDY_TOO_MANY (-2)
 typedef struct {
 	/* inside the folder: "Disc 2/" in front for a track in a disc's own */
 	char from[XFER_NAME_MAX + 16], to[XFER_NAME_MAX + 16];
@@ -449,16 +456,80 @@ typedef struct {
 	int  in_disc, disc, track;
 	char title[128], album[128];
 	bool tagged;
+	int  tag_disc, tag_track;       /* the tags' own, for the order Muse plays in */
 } tidy_track;
 
+/* The order a folder's tracks play in by name, Muse's and Lore's: by their
+ * names, capitals aside (muselib's cmp_name) */
+static const char *const *g_order_names;
+
+static int by_order_name(const void *a, const void *b)
+{
+	const char *x = g_order_names[*(const int *)a], *y = g_order_names[*(const int *)b];
+	int c = strcasecmp(x, y);
+
+	return c ? c : strcmp(x, y);
+}
+
+/* Whether a folder plays by its names: a book always does, and an album
+ * unless every track's tags number it with no two the same, as muselib's
+ * ml_tag_order has it, a track with no disc on the first */
+static bool plays_by_name(const tidy_track *tr, int nt, bool music)
+{
+	int i, k;
+
+	if (!music) return true;
+	for (i = 0; i < nt; i++) {
+		if (!tr[i].tagged || tr[i].tag_track <= 0) return true;
+		for (k = 0; k < i; k++)
+			if (tr[k].tag_track == tr[i].tag_track &&
+			    (tr[k].tag_disc ? tr[k].tag_disc : 1) == (tr[i].tag_disc ? tr[i].tag_disc : 1))
+				return true;
+	}
+	return false;
+}
+
+/* Whether the renames in `it` (the tracks' own, sorted by `from`) would put
+ * the tracks in the folder itself in another order by name: "D01-22" first
+ * before, after "D01 01" once dots are spaces. A track in a disc's own folder
+ * isn't in the folder's order yet, and a skipped rename keeps its name. */
+static bool tidy_reorders(const tidy_item *it, int n, const tidy_track *tr, int nt)
+{
+	static const char *was[TIDY_MAX], *now[TIDY_MAX];
+	static int a[TIDY_MAX], b[TIDY_MAX];
+	int i, m = 0;
+
+	for (i = 0; i < nt; i++) {
+		tidy_item key;
+		const tidy_item *hit;
+
+		if (strchr(tr[i].rel, '/')) continue;
+		memcpy(key.from, tr[i].rel, sizeof key.from);       /* the same size */
+		hit = bsearch(&key, it, (size_t)n, sizeof *it, tidy_by_from);
+		was[m] = tr[i].rel;
+		now[m] = hit && !hit->skip ? hit->to : tr[i].rel;
+		a[m] = b[m] = m;
+		m++;
+	}
+	g_order_names = was;
+	qsort(a, (size_t)m, sizeof *a, by_order_name);
+	g_order_names = now;
+	qsort(b, (size_t)m, sizeof *b, by_order_name);
+	for (i = 0; i < m; i++)
+		if (a[i] != b[i]) return true;
+	return false;
+}
+
 /* What Tidy names would do to the folder at `abs`, or -1 when it can't be
- * read; `tracks`, how many it found to name, and `folders`, how many folders
- * are in it, so the page can say there is no music, or that it is in the
- * albums inside, rather than that the names are tidy */
+ * read and TIDY_TOO_MANY past TIDY_MAX tracks; `tracks`, how many it found
+ * to name, and `folders`, how many folders are in it, so the page can say
+ * there is no music, or that it is in the albums inside, rather than that the
+ * names are tidy; `kept`, that the tracks keep their names for their order */
 static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int max, int *tracks,
-                     int *folders)
+                     int *folders, bool *kept)
 {
 	static tidy_track tr[TIDY_MAX];
+	static const char *loose[TIDY_MAX];
 	static char other[64][XFER_NAME_MAX + 16];
 	const char *base = strrchr(abs, '/') + 1;
 	size_t plen = (size_t)(base - 1 - abs);
@@ -466,19 +537,22 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 	char path[XFER_PATH_MAX + 32], artist[XFER_NAME_MAX + 1] = "", sub[16][XFER_NAME_MAX + 1];
 	struct stat st, sf;
 	struct dirent *e;
-	const char *loose[TIDY_MAX];
 	size_t shared;
 	DIR *d;
 	int n = 0, nt = 0, nsub = 0, nloose = 0, ndirs = 0, nother = 0, i, k, discs[100] = { 0 }, ndiscs = 0;
 	char album[XFER_NAME_MAX + 1] = "";
 
-	if (max > TIDY_MAX) max = TIDY_MAX;
+	*tracks = 0;
+	*folders = 0;
+	*kept = false;
+	if (max > TIDY_ITEMS) max = TIDY_ITEMS;
 	if (!(d = opendir(abs))) return -1;
 	/* The tracks, and in Music a disc's own folders inside the album and the
 	 * files that aren't music */
-	while ((e = readdir(d)) && nt < max - 1) {
+	while ((e = readdir(d))) {
 		if (e->d_name[0] == '.') continue;
 		if (ml_is_audio(e->d_name)) {
+			if (nt == TIDY_MAX) { closedir(d); return TIDY_TOO_MANY; }
 			memset(&tr[nt], 0, sizeof tr[nt]);
 			snprintf(tr[nt].rel, sizeof tr[nt].rel, "%s", e->d_name);
 			nt++;
@@ -494,14 +568,13 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 	closedir(d);
 	/* No music in it and no folder that could hold some, like a download
 	 * that never finished: nothing to tidy, the folder's name included */
-	*tracks = 0;
 	*folders = ndirs;
 	if (!nt && !ndirs) return 0;
 	for (k = 0; k < nsub; k++) {
 		if (snprintf(path, sizeof path, "%s/%s", abs, sub[k]) >= (int)sizeof path ||
 		    !(d = opendir(path)))
 			continue;
-		while ((e = readdir(d)) && nt < max - 1) {
+		while ((e = readdir(d))) {
 			if (e->d_name[0] == '.') continue;
 			if (!ml_is_audio(e->d_name)) {
 				/* what isn't music in a disc's folder, so it can empty */
@@ -511,6 +584,7 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 					nother++;
 				continue;
 			}
+			if (nt == TIDY_MAX) { closedir(d); return TIDY_TOO_MANY; }
 			memset(&tr[nt], 0, sizeof tr[nt]);
 			if (snprintf(tr[nt].rel, sizeof tr[nt].rel, "%s/%s", sub[k], e->d_name) >=
 			    (int)sizeof tr[nt].rel)
@@ -533,8 +607,8 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 				tr[i].tagged = true;
 				snprintf(tr[i].title, sizeof tr[i].title, "%s", t.title);
 				snprintf(tr[i].album, sizeof tr[i].album, "%s", t.album);
-				tr[i].track = t.track;
-				tr[i].disc = t.disc;
+				tr[i].track = tr[i].tag_track = t.track;
+				tr[i].disc = tr[i].tag_disc = t.disc;
 			}
 		}
 		if (!tr[i].track) tr[i].track = num;
@@ -585,6 +659,11 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 		}
 		for (k = 0; k < i && !it[i].skip; k++)
 			if (!it[k].skip && !strcasecmp(it[k].to, it[i].to)) it[i].skip = true;
+	}
+	/* Names that would change the order the folder plays in aren't given */
+	if (n && plays_by_name(tr, nt, music) && tidy_reorders(it, n, tr, nt)) {
+		n = 0;
+		*kept = true;
 	}
 	/* The album, the name most of its tracks' tags give */
 	{
@@ -1702,10 +1781,10 @@ static void on_request(httpd_req *r, bool done, void *ctx)
 	}
 
 	if (!strcmp(path, "/api/tidy") && (!strcmp(m, "GET") || !strcmp(m, "POST"))) {
-		static tidy_item it[TIDY_MAX];
+		static tidy_item it[TIDY_ITEMS];
 		char req[XFER_PATH_MAX], abs[XFER_PATH_MAX], from[XFER_PATH_MAX], to[XFER_PATH_MAX];
 		const xfer_root *rt;
-		bool apply = !strcmp(m, "POST");
+		bool apply = !strcmp(m, "POST"), kept = false;
 		int n, i, renamed = 0, skipped = 0, removed = 0, tracks = 0, folders = 0;
 		struct stat st;
 		jbuf j = { 0 };
@@ -1724,7 +1803,14 @@ static void on_request(httpd_req *r, bool done, void *ctx)
 			httpd_reply_status(r, 400, "only a folder in Music or Audiobooks");
 			return;
 		}
-		if ((n = tidy_plan(abs, rt, it, TIDY_MAX, &tracks, &folders)) < 0) {
+		if ((n = tidy_plan(abs, rt, it, TIDY_ITEMS, &tracks, &folders, &kept)) == TIDY_TOO_MANY) {
+			char why[96];
+
+			snprintf(why, sizeof why, "Over %d tracks here, too many to tidy at once", TIDY_MAX);
+			httpd_reply_status(r, 413, why);
+			return;
+		}
+		if (n < 0) {
 			httpd_reply_status(r, 500, strerror(errno));
 			return;
 		}
@@ -1793,7 +1879,8 @@ static void on_request(httpd_req *r, bool done, void *ctx)
 			jstr(&j, strrchr(abs, '/') + 1);
 			JLIT(&j, "}");
 		} else {
-			jfmt(&j, "{\"tracks\":%d,\"folders\":%d,\"items\":[", tracks, folders);
+			jfmt(&j, "{\"tracks\":%d,\"folders\":%d,\"keep_order\":%s,\"items\":[", tracks, folders,
+			     kept ? "true" : "false");
 			for (i = 0; i < n; i++) {
 				if (i) JLIT(&j, ",");
 				JLIT(&j, "{\"from\":");

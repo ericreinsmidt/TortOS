@@ -435,8 +435,10 @@ async function tidyShow() {
 		plan = await (await api('GET', '/api/tidy?p=' + enc(here))).json();
 	} catch (err) { toast(err.message, true); return; }
 	if (here !== cwd) return;                     /* moved on meanwhile */
+	/* Tracks whose new names would change the order they play in keep theirs */
+	const keptNote = 'Track names stay as they are: new ones would change the order they play in';
 	if (!plan.items.length) {
-		toast(plan.tracks > 0 ? 'The names here are tidy already'
+		toast(plan.keep_order ? keptNote : plan.tracks > 0 ? 'The names here are tidy already'
 		      : plan.folders > 0 ? 'Open an album to tidy its names' : "There's no music here to tidy");
 		return;
 	}
@@ -489,6 +491,14 @@ async function tidyShow() {
 	group('Folder', folder);
 	group('Cover', cover);
 	group('Tracks (' + tracks.length + ')', tracks);
+	if (plan.keep_order) {
+		const h = document.createElement('h3');
+		const note = document.createElement('p');
+		h.textContent = 'Tracks';
+		note.className = 'gonenote';
+		note.textContent = keptNote + '.';
+		box.append(h, note);
+	}
 	group('Removed (' + gone.length + ')', gone, 'gone');
 	$('tidygo').textContent = renames && gone.length ? 'Rename ' + renames + ', remove ' + gone.length
 	                        : renames ? 'Rename ' + renames : 'Remove ' + gone.length;
